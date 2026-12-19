@@ -4,415 +4,566 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Code Home Repo — Your agents change. Your workflow stays.</title>
-  <meta name="description" content="A local-first engineering workflow system for AI coding. Keep your project context, task continuity, engineering skills, verifiable gates, and workflow retro across changing AI tools." />
+  <meta name="description" content="AI 可以换，工程体系一直在。让 AI 自主推进研发，让人始终掌握决策权。面向 AI 编程的本地优先研发工作流系统。" />
   <style>
     :root {
-      --bg: #000000;
-      --bg-elevated: #0a0a0a;
-      --bg-panel: #111111;
-      --bg-panel-2: #161616;
-      --border: rgba(255, 255, 255, 0.09);
-      --border-strong: rgba(255, 255, 255, 0.18);
-      --text: #ededed;
-      --text-muted: #888888;
-      --text-subtle: #666666;
-      --white: #ffffff;
-      --green: #10b981;
-      --green-bg: rgba(16, 185, 129, 0.1);
-      --red: #ef4444;
-      --red-bg: rgba(239, 68, 68, 0.12);
-      --amber: #f59e0b;
-      --amber-bg: rgba(245, 158, 11, 0.12);
-      --blue: #3b82f6;
-      --blue-bg: rgba(59, 130, 246, 0.12);
-      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-      --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      --radius: 12px;
-      --radius-sm: 8px;
+      /* Video-matched Apple minimalist editorial palette */
+      --cream: #F7F4ED;
+      --cream-2: #EFECE3;
+      --white: #FFFFFF;
+      --ink: #102421;
+      --ink-soft: #435753;
+      --ink-muted: #70827E;
+      --pine: #102320;
+      --pine-card: #18322E;
+      --pine-border: rgba(152, 226, 198, 0.16);
+      --orange: #F2542D;
+      --orange-soft: rgba(242, 84, 45, 0.11);
+      --green: #0E7C5B;
+      --mint: #98E2C6;
+      --mint-bg: #DCF6EC;
+      --amber: #F5B027;
+      --amber-bg: rgba(245, 176, 39, 0.14);
+      --border: rgba(16, 36, 33, 0.09);
+      --border-strong: rgba(16, 36, 33, 0.16);
+      --shadow-sm: 0 2px 10px rgba(16, 36, 33, 0.04);
+      --shadow-md: 0 14px 40px rgba(16, 36, 33, 0.07);
+      --shadow-lg: 0 24px 64px rgba(16, 36, 33, 0.12);
+      --radius: 20px;
+      --radius-md: 14px;
+      --radius-sm: 10px;
       --max-w: 1120px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-mono: "SF Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    html { scroll-behavior: smooth; background: var(--bg); color: var(--text); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+    html { scroll-behavior: smooth; background: var(--cream); color: var(--ink); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
     body {
-      background-color: var(--bg);
+      background-color: var(--cream);
       background-image:
-        radial-gradient(ellipse 80% 50% at 50% -10%, rgba(255, 255, 255, 0.075), transparent 70%),
-        linear-gradient(to right, rgba(255, 255, 255, 0.028) 1px, transparent 1px),
-        linear-gradient(to bottom, rgba(255, 255, 255, 0.028) 1px, transparent 1px);
-      background-size: 100% 640px, 48px 48px, 48px 48px;
-      background-repeat: no-repeat, repeat, repeat;
+        linear-gradient(to right, rgba(16, 36, 33, 0.032) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(16, 36, 33, 0.032) 1px, transparent 1px);
+      background-size: 40px 40px;
       min-height: 100vh;
-      line-height: 1.6;
+      line-height: 1.65;
       overflow-x: hidden;
     }
-
     a { color: inherit; text-decoration: none; }
     button { font-family: inherit; cursor: pointer; border: none; background: none; color: inherit; }
 
-    .container { max-width: var(--max-w); margin: 0 auto; padding: 0 24px; }
+    .container { max-width: var(--max-w); margin: 0 auto; padding: 0 28px; }
 
-    /* Nav */
+    /* Brand Starburst Mark (video signature) */
+    .brand-star { display: inline-block; flex-shrink: 0; }
+
+    /* Top Nav (Apple frosted glass) */
     header {
       position: sticky; top: 0; z-index: 50;
-      background: rgba(0, 0, 0, 0.72);
-      backdrop-filter: blur(16px);
-      -webkit-backdrop-filter: blur(16px);
+      background: rgba(247, 244, 237, 0.82);
+      backdrop-filter: saturate(180%) blur(20px);
+      -webkit-backdrop-filter: saturate(180%) blur(20px);
       border-bottom: 1px solid var(--border);
     }
     .nav-inner {
-      height: 60px; display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      height: 62px; display: flex; align-items: center; justify-content: space-between; gap: 16px;
     }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; letter-spacing: -0.02em; }
-    .brand-mark {
-      width: 24px; height: 24px; border-radius: 6px;
-      background: #fff; color: #000;
-      display: grid; place-items: center; font-family: var(--font-mono); font-size: 12px; font-weight: 700;
-    }
-    .version-pill {
-      font-family: var(--font-mono); font-size: 11px; color: var(--text-muted);
-      border: 1px solid var(--border); border-radius: 999px; padding: 1px 8px;
-    }
-    .nav-links { display: flex; align-items: center; gap: 24px; font-size: 13px; color: var(--text-muted); }
-    .nav-links a:hover { color: var(--white); transition: color 0.15s; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; letter-spacing: -0.025em; color: var(--ink); }
+    .nav-links { display: flex; align-items: center; gap: 28px; font-size: 14px; font-weight: 500; color: var(--ink-soft); }
+    .nav-links a:hover { color: var(--ink); transition: color 0.15s; }
     .nav-actions { display: flex; align-items: center; gap: 10px; }
     .lang-toggle {
-      display: inline-flex; border: 1px solid var(--border); border-radius: 999px; padding: 2px;
-      background: var(--bg-elevated); font-size: 12px;
+      display: inline-flex; border: 1px solid var(--border-strong); border-radius: 999px; padding: 2px;
+      background: rgba(255, 255, 255, 0.72); font-size: 12px;
     }
     .lang-toggle button {
-      padding: 4px 10px; border-radius: 999px; color: var(--text-muted); transition: all 0.15s;
+      padding: 4px 11px; border-radius: 999px; color: var(--ink-soft); font-weight: 500; transition: all 0.15s;
     }
-    .lang-toggle button.active { background: var(--white); color: #000; font-weight: 600; }
-    .btn-ghost {
-      font-size: 13px; padding: 7px 14px; border-radius: 8px;
-      border: 1px solid var(--border); color: var(--text); transition: all 0.15s;
-      display: inline-flex; align-items: center; gap: 6px;
-    }
-    .btn-ghost:hover { border-color: var(--border-strong); background: rgba(255,255,255,0.04); }
+    .lang-toggle button.active { background: var(--ink); color: var(--white); }
+
     .btn-primary {
-      font-size: 14px; font-weight: 500; padding: 11px 20px; border-radius: 8px;
-      background: var(--white); color: #000; transition: all 0.15s;
+      font-size: 14.5px; font-weight: 600; padding: 13px 24px; border-radius: 999px;
+      background: var(--ink); color: var(--white); transition: all 0.2s ease;
       display: inline-flex; align-items: center; gap: 8px;
+      box-shadow: 0 6px 20px rgba(16, 36, 33, 0.16);
     }
-    .btn-primary:hover { background: #dcdcdc; }
+    .btn-primary:hover { transform: translateY(-1px); background: #193632; box-shadow: 0 10px 26px rgba(16, 36, 33, 0.22); }
     .btn-secondary {
-      font-size: 14px; font-weight: 500; padding: 11px 20px; border-radius: 8px;
-      border: 1px solid var(--border-strong); background: var(--bg-elevated); color: var(--text);
-      transition: all 0.15s; display: inline-flex; align-items: center; gap: 8px;
+      font-size: 14.5px; font-weight: 600; padding: 13px 24px; border-radius: 999px;
+      background: var(--white); color: var(--ink); border: 1px solid var(--border-strong);
+      transition: all 0.2s ease; display: inline-flex; align-items: center; gap: 8px;
+      box-shadow: var(--shadow-sm);
     }
-    .btn-secondary:hover { background: var(--bg-panel); border-color: rgba(255,255,255,0.32); }
+    .btn-secondary:hover { transform: translateY(-1px); border-color: rgba(16, 36, 33, 0.3); }
+    .btn-nav {
+      font-size: 13px; font-weight: 500; padding: 7px 14px; border-radius: 999px;
+      border: 1px solid var(--border-strong); background: var(--white); color: var(--ink);
+      transition: all 0.15s;
+    }
+    .btn-nav:hover { background: var(--ink); color: var(--white); border-color: var(--ink); }
 
     /* Sections */
-    section { padding: 92px 0; border-bottom: 1px solid var(--border); }
-    section:last-of-type { border-bottom: none; }
-    .section-eyebrow {
-      font-family: var(--font-mono); font-size: 12px; color: var(--text-muted);
-      letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 12px;
+    section { padding: 104px 0; }
+    .section-header { max-width: 720px; margin-bottom: 48px; }
+    .section-header.centered { margin-left: auto; margin-right: auto; text-align: center; }
+    .eyebrow {
       display: inline-flex; align-items: center; gap: 8px;
+      font-family: var(--font-mono); font-size: 12px; font-weight: 600;
+      letter-spacing: 0.06em; text-transform: uppercase; color: var(--green);
+      margin-bottom: 14px;
     }
-    .section-eyebrow::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--white); opacity: 0.7; }
+    .eyebrow.orange { color: var(--orange); }
     h2 {
-      font-size: clamp(28px, 4vw, 40px); font-weight: 600; letter-spacing: -0.035em;
-      line-height: 1.15; color: var(--white); margin-bottom: 14px;
+      font-size: clamp(30px, 4.2vw, 46px); font-weight: 700; letter-spacing: -0.035em;
+      line-height: 1.12; color: var(--ink); margin-bottom: 16px;
     }
-    .section-desc { font-size: 16px; color: var(--text-muted); max-width: 680px; margin-bottom: 40px; }
+    .section-desc { font-size: 17px; color: var(--ink-soft); line-height: 1.7; }
 
-    /* Act 1: Hero */
-    .hero { padding: 84px 0 96px; }
-    .hero-grid { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 48px; align-items: center; }
-    .hero-badge {
-      display: inline-flex; align-items: center; gap: 8px; font-family: var(--font-mono); font-size: 12px;
-      color: var(--text-muted); border: 1px solid var(--border); background: rgba(255,255,255,0.03);
-      padding: 5px 12px; border-radius: 999px; margin-bottom: 24px;
+    /* ACT 1: HERO (Apple clean centered layout matching video opening & closing frames) */
+    .hero {
+      padding: 96px 0 88px; text-align: center;
+      position: relative;
     }
-    .pulse-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px var(--green); }
+    .hero-star-wrap {
+      width: 64px; height: 64px; margin: 0 auto 28px;
+      display: grid; place-items: center;
+      border-radius: 20px; background: var(--white);
+      border: 1px solid var(--border); box-shadow: var(--shadow-md);
+    }
+    .hero-pill {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 6px 14px; border-radius: 999px;
+      background: var(--white); border: 1px solid var(--border);
+      font-size: 13px; font-weight: 500; color: var(--ink-soft);
+      margin-bottom: 24px; box-shadow: var(--shadow-sm);
+    }
+    .hero-pill-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--orange); }
     h1 {
-      font-size: clamp(36px, 5vw, 56px); font-weight: 700; letter-spacing: -0.045em;
-      line-height: 1.06; color: var(--white); margin-bottom: 16px;
+      font-size: clamp(40px, 5.8vw, 68px); font-weight: 800; letter-spacing: -0.045em;
+      line-height: 1.05; color: var(--ink); margin-bottom: 18px;
     }
-    .hero-tagline-sub {
-      font-size: clamp(19px, 2.3vw, 24px); font-weight: 500; letter-spacing: -0.025em;
-      color: #b4b4bc; margin-bottom: 20px;
+    .hero-statement-1 {
+      font-size: clamp(22px, 3vw, 32px); font-weight: 700; letter-spacing: -0.025em;
+      color: var(--ink); margin-bottom: 10px;
     }
-    .hero-lead { font-size: 15px; color: var(--text-muted); max-width: 520px; margin-bottom: 32px; line-height: 1.7; }
-    .hero-cta { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+    .hero-statement-1 .accent-green { color: var(--green); }
+    .hero-statement-2 {
+      display: inline-block;
+      font-size: clamp(16px, 2vw, 20px); font-weight: 600; letter-spacing: -0.015em;
+      color: var(--ink); background: var(--mint-bg);
+      padding: 8px 20px; border-radius: 999px;
+      margin: 8px 0 24px;
+    }
+    .hero-lead {
+      font-size: 16.5px; color: var(--ink-soft); max-width: 660px; margin: 0 auto 36px; line-height: 1.75;
+    }
+    .hero-cta { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-bottom: 36px; }
+
+    /* Video-signature dark pine CLI capsule bar */
+    .cli-capsule {
+      max-width: 660px; margin: 0 auto;
+      background: var(--pine); color: var(--white);
+      border-radius: 16px; padding: 14px 18px 14px 22px;
+      display: flex; align-items: center; justify-content: space-between; gap: 14px;
+      font-family: var(--font-mono); font-size: 13.5px;
+      box-shadow: var(--shadow-lg);
+    }
+    .cli-capsule-cmd { display: flex; align-items: center; gap: 10px; overflow-x: auto; white-space: nowrap; }
+    .cli-capsule-cmd .prompt { color: var(--amber); font-weight: 700; }
+    .cli-capsule-btn {
+      width: 32px; height: 32px; border-radius: 50%; flex-shrink: 0;
+      background: var(--mint); color: var(--pine);
+      display: grid; place-items: center; font-size: 13px; font-weight: 700;
+      transition: transform 0.15s;
+    }
+    .cli-capsule-btn:hover { transform: scale(1.08); }
     .hero-meta {
-      margin-top: 28px; display: flex; flex-wrap: wrap; gap: 18px;
-      font-family: var(--font-mono); font-size: 12px; color: var(--text-subtle);
+      margin-top: 22px; display: flex; flex-wrap: wrap; justify-content: center; gap: 20px;
+      font-size: 12.5px; color: var(--ink-muted); font-family: var(--font-mono);
     }
 
-    /* Hero Pipeline Card */
-    .pipeline-card {
-      background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius);
-      overflow: hidden; box-shadow: 0 24px 80px rgba(0, 0, 0, 0.7);
+    /* ACT 2: MEANWHILE (Parallel Worlds — Warm Cream Human World + Deep Pine AI World + Orange Decision Bridge) */
+    .meanwhile-stage {
+      border-radius: 26px; overflow: hidden;
+      border: 1px solid var(--border-strong);
+      box-shadow: var(--shadow-lg);
+      background: var(--white);
     }
-    .win-bar {
-      height: 38px; padding: 0 14px; display: flex; align-items: center; justify-content: space-between;
-      border-bottom: 1px solid var(--border); background: #070707;
-      font-family: var(--font-mono); font-size: 11px; color: var(--text-muted);
+    .mw-timeline-bar {
+      background: var(--white); border-bottom: 1px solid var(--border);
+      padding: 16px 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
     }
-    .win-dots { display: flex; gap: 6px; }
-    .win-dots span { width: 10px; height: 10px; border-radius: 50%; background: rgba(255,255,255,0.14); }
-    .pipe-body { padding: 20px; display: flex; flex-direction: column; gap: 10px; }
-    .pipe-node {
-      border: 1px solid var(--border); background: var(--bg-panel); border-radius: var(--radius-sm);
-      padding: 10px 14px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
-      transition: all 0.25s ease; opacity: 0.5;
+    .mw-times { display: flex; gap: 6px; flex-wrap: wrap; }
+    .mw-time-btn {
+      font-family: var(--font-mono); font-size: 12px; font-weight: 600;
+      padding: 6px 12px; border-radius: 999px;
+      background: var(--cream); color: var(--ink-soft); border: 1px solid transparent;
+      display: inline-flex; align-items: center; gap: 6px; transition: all 0.18s;
     }
-    .pipe-node.active {
-      opacity: 1; border-color: rgba(255,255,255,0.34); background: #151515;
-      box-shadow: 0 0 0 1px rgba(255,255,255,0.08);
-    }
-    .pipe-node.done { opacity: 0.92; border-color: rgba(16,185,129,0.35); }
-    .pipe-node.blocked { opacity: 1; border-color: rgba(239,68,68,0.55); background: rgba(239,68,68,0.08); }
-    .pipe-split { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-    .pipe-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
-    .pipe-icon { font-family: var(--font-mono); font-size: 12px; color: var(--text-muted); width: 20px; text-align: center; }
-    .pipe-title { font-size: 13px; font-weight: 500; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .pipe-sub { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); }
-    .pipe-tag {
-      font-family: var(--font-mono); font-size: 10px; padding: 2px 7px; border-radius: 999px;
-      border: 1px solid var(--border); color: var(--text-muted); flex-shrink: 0;
-    }
-    .pipe-node.done .pipe-tag { color: var(--green); border-color: rgba(16,185,129,0.4); background: var(--green-bg); }
-    .pipe-node.active .pipe-tag { color: var(--white); border-color: rgba(255,255,255,0.3); }
-    .pipe-node.blocked .pipe-tag { color: var(--red); border-color: rgba(239,68,68,0.5); background: var(--red-bg); }
-    .pipe-connector {
-      height: 12px; display: flex; justify-content: center; align-items: center;
-    }
-    .pipe-connector i {
-      display: block; width: 1px; height: 12px; background: var(--border-strong); transition: background 0.25s;
-    }
-    .pipe-connector.lit i { background: var(--green); }
-    .pipe-footer {
-      border-top: 1px solid var(--border); background: #050505; padding: 11px 16px;
-      font-family: var(--font-mono); font-size: 12px; color: var(--text-muted);
-      display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    }
-    .pipe-log-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+    .mw-time-btn:hover { border-color: var(--border-strong); color: var(--ink); }
+    .mw-time-btn.active { background: var(--ink); color: var(--white); }
+    .mw-time-btn .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
+    .mw-time-btn.human-decision .dot { background: var(--orange); }
+    .mw-time-btn.active.human-decision { background: var(--orange); color: var(--white); }
+    .mw-time-btn.active .dot { background: var(--white); }
 
-    /* Act 2: Comparison */
-    .compare-pills {
-      display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-bottom: 28px;
+    .mw-ctrl { display: flex; align-items: center; gap: 8px; }
+    .mini-btn {
+      font-size: 12.5px; font-weight: 600; padding: 6px 13px; border-radius: 999px;
+      border: 1px solid var(--border-strong); background: var(--white); color: var(--ink);
+      transition: all 0.15s; display: inline-flex; align-items: center; gap: 5px;
     }
-    .compare-pill {
-      border: 1px solid var(--border); background: var(--bg-elevated); border-radius: var(--radius-sm);
-      padding: 14px; display: flex; flex-direction: column; gap: 8px;
-    }
-    .compare-pill .bad { font-size: 12px; color: var(--text-subtle); text-decoration: line-through; }
-    .compare-pill .good { font-size: 13px; color: var(--white); font-weight: 500; }
-    .compare-controls {
-      display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; gap: 12px; flex-wrap: wrap;
-    }
-    .compare-hint { font-size: 13px; color: var(--text-muted); }
-    .term-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
-    .term-card {
-      background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius);
-      overflow: hidden; display: flex; flex-direction: column;
-    }
-    .term-card.featured { border-color: rgba(255, 255, 255, 0.22); }
-    .term-head {
-      padding: 12px 16px; border-bottom: 1px solid var(--border); background: #070707;
-      display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 500;
-    }
-    .status-chip {
-      font-family: var(--font-mono); font-size: 11px; padding: 2px 8px; border-radius: 999px;
-      border: 1px solid var(--border); color: var(--text-muted);
-    }
-    .status-chip.fail { color: var(--red); border-color: rgba(239,68,68,0.45); background: var(--red-bg); }
-    .status-chip.pass { color: var(--green); border-color: rgba(16,185,129,0.45); background: var(--green-bg); }
-    .status-chip.warn { color: var(--amber); border-color: rgba(245,158,11,0.45); background: var(--amber-bg); }
-    .term-lines {
-      padding: 16px; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.7;
-      min-height: 290px; display: flex; flex-direction: column; gap: 6px;
-    }
-    .tline { opacity: 0; transform: translateY(4px); transition: opacity 0.25s, transform 0.25s; }
-    .tline.show { opacity: 1; transform: translateY(0); }
-    .t-cmd { color: var(--white); }
-    .t-dim { color: var(--text-muted); }
-    .t-ok { color: var(--green); }
-    .t-err { color: var(--red); }
-    .t-warn { color: var(--amber); }
-    .t-info { color: var(--blue); }
+    .mini-btn:hover { background: var(--cream); }
+    .mini-btn.active { background: var(--green); color: var(--white); border-color: var(--green); }
 
-    /* Act 3: Interactive Workbench */
+    /* Upper Half: Human World (Warm Cream) */
+    .mw-human {
+      background: linear-gradient(180deg, #FAF7F0 0%, #F4EFE4 100%);
+      padding: 36px 36px 32px;
+      display: grid; grid-template-columns: 180px 1fr auto; gap: 24px; align-items: center;
+      min-height: 158px;
+      transition: background 0.3s;
+    }
+    .mw-world-tag {
+      display: inline-flex; align-items: center; gap: 8px;
+      font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
+      color: var(--ink-soft);
+    }
+    .mw-world-tag.human::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--orange); }
+    .mw-world-tag.ai { color: var(--mint); }
+    .mw-world-tag.ai::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--mint); box-shadow: 0 0 10px var(--mint); }
+    .mw-human-title { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; color: var(--ink); margin-bottom: 4px; }
+    .mw-human-desc { font-size: 14.5px; color: var(--ink-soft); }
+    .mw-mood-pill {
+      font-family: var(--font-mono); font-size: 12px; font-weight: 600;
+      padding: 7px 14px; border-radius: 999px;
+      background: var(--white); border: 1px solid var(--border); color: var(--ink-soft);
+      white-space: nowrap;
+    }
+    .mw-mood-pill.decision { background: var(--orange); color: var(--white); border-color: var(--orange); }
+
+    /* Middle Bridge: Orange Decision Line */
+    .mw-bridge {
+      position: relative; height: 42px;
+      background: linear-gradient(180deg, #F4EFE4 0%, #F4EFE4 49%, var(--pine) 51%, var(--pine) 100%);
+      display: flex; align-items: center; justify-content: center;
+    }
+    .mw-bridge-line {
+      position: absolute; left: 0; right: 0; top: 50%; height: 2px;
+      background: rgba(16, 36, 33, 0.14); transition: all 0.3s;
+    }
+    .mw-bridge.connected .mw-bridge-line {
+      background: var(--orange); height: 3px; box-shadow: 0 0 18px rgba(242, 84, 45, 0.6);
+    }
+    .mw-bridge-badge {
+      position: relative; z-index: 2;
+      font-family: var(--font-mono); font-size: 11.5px; font-weight: 600;
+      padding: 5px 16px; border-radius: 999px;
+      background: var(--white); color: var(--ink-muted); border: 1px solid var(--border-strong);
+      transition: all 0.25s;
+    }
+    .mw-bridge.connected .mw-bridge-badge {
+      background: var(--orange); color: var(--white); border-color: var(--orange);
+      box-shadow: 0 6px 20px rgba(242, 84, 45, 0.35);
+    }
+
+    /* Lower Half: AI Engineering World (Deep Pine Dot Grid) */
+    .mw-ai {
+      background-color: var(--pine);
+      background-image: radial-gradient(rgba(152, 226, 198, 0.14) 1px, transparent 1px);
+      background-size: 24px 24px;
+      color: var(--white);
+      padding: 32px 36px 36px;
+      display: grid; grid-template-columns: 180px 1fr auto; gap: 24px; align-items: center;
+      min-height: 184px;
+    }
+    .mw-ai-title { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; color: var(--white); margin-bottom: 6px; }
+    .mw-ai-desc { font-size: 14px; color: rgba(235, 247, 242, 0.78); margin-bottom: 12px; }
+    .mw-ai-cmd {
+      display: inline-block; font-family: var(--font-mono); font-size: 12px;
+      padding: 7px 12px; border-radius: 8px;
+      background: rgba(0, 0, 0, 0.32); border: 1px solid var(--pine-border);
+      color: var(--mint); max-width: 100%; overflow-x: auto;
+    }
+    .mw-ai-status {
+      font-family: var(--font-mono); font-size: 12px; font-weight: 600;
+      padding: 8px 14px; border-radius: 999px; white-space: nowrap;
+      border: 1px solid var(--pine-border); background: var(--pine-card); color: var(--mint);
+    }
+    .mw-ai-status.alert { background: rgba(242, 84, 45, 0.22); border-color: var(--orange); color: #FFB5A3; }
+    .mw-ai-status.swap { background: var(--amber-bg); border-color: var(--amber); color: #FFE199; }
+    .mw-ai-status.wait { background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.25); color: var(--white); }
+
+    /* Timeline overview strip below Meanwhile */
+    .mw-legend {
+      margin-top: 18px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+      font-size: 13px; color: var(--ink-soft); padding: 0 4px;
+    }
+    .legend-items { display: flex; gap: 18px; flex-wrap: wrap; }
+    .legend-item { display: inline-flex; align-items: center; gap: 7px; }
+    .legend-dot { width: 9px; height: 9px; border-radius: 50%; }
+
+    /* ACT 3: FIVE CAPABILITIES (Apple Bento Grid echoing 01/05 ~ 05/05 video cards) */
+    .cap-grid {
+      display: grid; grid-template-columns: repeat(6, 1fr); gap: 18px;
+    }
+    .cap-card {
+      background: var(--white); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 28px; box-shadow: var(--shadow-sm);
+      display: flex; flex-direction: column; justify-content: space-between; gap: 18px;
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+    .cap-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); }
+    .cap-span-2 { grid-column: span 2; }
+    .cap-span-3 { grid-column: span 3; }
+    .cap-card.dark-pine {
+      background-color: var(--pine);
+      background-image: radial-gradient(rgba(152, 226, 198, 0.1) 1px, transparent 1px);
+      background-size: 22px 22px;
+      border-color: var(--pine); color: var(--white);
+    }
+    .cap-top { display: flex; align-items: center; justify-content: space-between; font-family: var(--font-mono); font-size: 12px; color: var(--ink-muted); }
+    .cap-card.dark-pine .cap-top { color: var(--mint); }
+    .cap-title { font-size: 21px; font-weight: 700; letter-spacing: -0.025em; margin-top: 6px; color: var(--ink); }
+    .cap-card.dark-pine .cap-title { color: var(--white); }
+    .cap-en { font-family: var(--font-mono); font-size: 12px; color: var(--orange); font-weight: 600; }
+    .cap-card.dark-pine .cap-en { color: var(--amber); }
+    .cap-desc { font-size: 14.5px; color: var(--ink-soft); line-height: 1.65; }
+    .cap-card.dark-pine .cap-desc { color: rgba(235, 247, 242, 0.8); }
+    .cap-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+    .cap-tag {
+      font-family: var(--font-mono); font-size: 11.5px; padding: 4px 10px; border-radius: 999px;
+      background: var(--cream); color: var(--ink-soft); border: 1px solid var(--border);
+    }
+    .cap-card.dark-pine .cap-tag { background: var(--pine-card); color: var(--mint); border-color: var(--pine-border); }
+
+    /* Video frame_20 inspired mini verification diff inside Card 04 */
+    .verify-mini {
+      background: var(--cream); border-radius: 12px; padding: 12px 14px;
+      display: flex; flex-direction: column; gap: 7px; font-family: var(--font-mono); font-size: 12px;
+    }
+    .verify-row {
+      display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px;
+    }
+    .verify-cell {
+      background: var(--mint-bg); color: var(--ink); padding: 5px 10px; border-radius: 7px;
+      display: flex; justify-content: space-between; font-weight: 600;
+    }
+    .verify-check {
+      width: 20px; height: 20px; border-radius: 50%; background: var(--green); color: var(--white);
+      display: grid; place-items: center; font-size: 11px; font-weight: 700;
+    }
+
+    /* Role Responsibility Bar */
+    .roles-bar {
+      margin-top: 22px; background: var(--white); border: 1px solid var(--border); border-radius: var(--radius-md);
+      padding: 20px 24px; display: grid; grid-template-columns: repeat(5, 1fr); gap: 16px;
+      box-shadow: var(--shadow-sm);
+    }
+    .role-item strong { display: block; font-family: var(--font-mono); font-size: 13px; color: var(--ink); margin-bottom: 3px; }
+    .role-item.human-role strong { color: var(--orange); }
+    .role-item span { font-size: 12.5px; color: var(--ink-soft); }
+
+    /* ACT 4: INTERACTIVE WORKBENCH (Light Apple window + Deep Pine terminal) */
     .scenario-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
     .scenario-tab {
-      font-size: 13px; padding: 8px 14px; border-radius: 8px;
-      border: 1px solid var(--border); background: var(--bg-elevated); color: var(--text-muted);
-      transition: all 0.15s; display: inline-flex; align-items: center; gap: 8px;
+      font-size: 13.5px; font-weight: 600; padding: 9px 16px; border-radius: 999px;
+      background: var(--white); color: var(--ink-soft); border: 1px solid var(--border);
+      transition: all 0.15s;
     }
-    .scenario-tab:hover { color: var(--text); border-color: var(--border-strong); }
-    .scenario-tab.active { background: var(--white); color: #000; border-color: var(--white); font-weight: 600; }
+    .scenario-tab:hover { border-color: var(--border-strong); color: var(--ink); }
+    .scenario-tab.active { background: var(--ink); color: var(--white); border-color: var(--ink); }
 
     .workbench {
-      background: var(--bg-elevated); border: 1px solid var(--border-strong); border-radius: var(--radius);
-      overflow: hidden; box-shadow: 0 24px 80px rgba(0, 0, 0, 0.65);
+      background: var(--white); border: 1px solid var(--border-strong); border-radius: var(--radius);
+      overflow: hidden; box-shadow: var(--shadow-md);
     }
-    .wb-body { display: grid; grid-template-columns: 240px 1fr; min-height: 440px; }
+    .wb-bar {
+      height: 44px; padding: 0 18px; background: var(--cream); border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between;
+      font-family: var(--font-mono); font-size: 12px; color: var(--ink-muted);
+    }
+    .win-dots { display: flex; gap: 7px; }
+    .win-dots span { width: 10px; height: 10px; border-radius: 50%; background: rgba(16, 36, 33, 0.16); }
+    .wb-body { display: grid; grid-template-columns: 248px 1fr; min-height: 420px; }
     .wb-sidebar {
-      border-right: 1px solid var(--border); background: #060606; padding: 18px 14px;
-      display: flex; flex-direction: column; gap: 20px; font-size: 12.5px;
+      border-right: 1px solid var(--border); background: #FAF8F3; padding: 20px 14px;
+      display: flex; flex-direction: column; gap: 20px;
     }
     .sb-label {
-      font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.08em;
-      text-transform: uppercase; color: var(--text-subtle); margin-bottom: 8px; padding-left: 6px;
+      font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em;
+      text-transform: uppercase; color: var(--ink-muted); margin-bottom: 8px; padding-left: 8px;
     }
     .sb-item {
       display: flex; align-items: center; justify-content: space-between; gap: 8px;
-      padding: 6px 8px; border-radius: 6px; color: var(--text-muted); font-family: var(--font-mono); font-size: 12px;
+      padding: 7px 10px; border-radius: 8px; font-family: var(--font-mono); font-size: 12px; color: var(--ink-soft);
       transition: all 0.15s;
     }
-    .sb-item.lit { background: rgba(255,255,255,0.07); color: var(--white); }
+    .sb-item.lit { background: var(--white); color: var(--ink); font-weight: 600; box-shadow: var(--shadow-sm); }
     .sb-badge {
-      font-size: 10px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--border); color: var(--text-subtle);
+      font-size: 10px; padding: 2px 7px; border-radius: 999px; font-weight: 600;
+      background: var(--cream-2); color: var(--ink-soft);
     }
-    .sb-badge.active { color: var(--green); border-color: rgba(16,185,129,0.35); }
-    .sb-badge.ref { color: var(--text-muted); }
-    .sb-badge.blocked { color: var(--red); border-color: rgba(239,68,68,0.45); background: var(--red-bg); }
+    .sb-badge.active { background: var(--mint-bg); color: var(--green); }
+    .sb-badge.ref { background: var(--orange-soft); color: var(--orange); }
+    .sb-badge.blocked { background: var(--orange); color: var(--white); }
 
     .wb-main { display: flex; flex-direction: column; justify-content: space-between; }
-    .wb-top { padding: 22px 24px; display: flex; flex-direction: column; gap: 16px; }
+    .wb-top { padding: 26px 28px; display: flex; flex-direction: column; gap: 18px; }
     .chat-row { display: flex; gap: 12px; align-items: flex-start; }
     .avatar {
-      width: 26px; height: 26px; border-radius: 6px; flex-shrink: 0;
-      display: grid; place-items: center; font-family: var(--font-mono); font-size: 11px; font-weight: 600;
-      border: 1px solid var(--border); background: var(--bg-panel); color: var(--text);
+      width: 28px; height: 28px; border-radius: 9px; flex-shrink: 0;
+      display: grid; place-items: center; font-family: var(--font-mono); font-size: 11px; font-weight: 700;
+      background: var(--cream); color: var(--ink); border: 1px solid var(--border);
     }
-    .avatar.ai { background: var(--white); color: #000; border-color: var(--white); }
-    .chat-bubble { font-size: 14px; color: var(--text); line-height: 1.65; }
-    .chat-bubble strong { color: var(--white); font-weight: 600; }
-    .step-list {
-      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 4px;
+    .avatar.ai { background: var(--pine); color: var(--mint); border-color: var(--pine); }
+    .chat-bubble { font-size: 14.5px; color: var(--ink-soft); line-height: 1.7; }
+    .chat-bubble strong { color: var(--ink); }
+    .chat-bubble code {
+      font-family: var(--font-mono); font-size: 12.5px; background: var(--cream);
+      padding: 1px 6px; border-radius: 5px; color: var(--ink);
     }
+    .step-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
     .step-item {
-      display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 6px;
-      border: 1px solid var(--border); background: var(--bg-panel); font-size: 12.5px; color: var(--text-subtle);
+      display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 10px;
+      border: 1px solid var(--border); background: var(--cream); font-size: 13px; color: var(--ink-muted);
       cursor: pointer; transition: all 0.15s;
     }
-    .step-item:hover { border-color: var(--border-strong); color: var(--text); }
-    .step-item.done { color: var(--text-muted); border-color: rgba(16,185,129,0.25); }
-    .step-item.done .st-mark { color: var(--green); }
-    .step-item.current { color: var(--white); border-color: rgba(255,255,255,0.35); background: #171717; }
-    .step-item.current.is-block { border-color: rgba(239,68,68,0.55); background: rgba(239,68,68,0.08); }
-    .step-item.current.is-block .st-mark { color: var(--red); }
+    .step-item:hover { border-color: var(--border-strong); color: var(--ink); }
+    .step-item.done { background: var(--white); color: var(--ink-soft); border-color: rgba(14, 124, 91, 0.25); }
+    .step-item.done .st-mark { color: var(--green); font-weight: 700; }
+    .step-item.current { background: var(--white); color: var(--ink); font-weight: 600; border-color: var(--ink); box-shadow: var(--shadow-sm); }
+    .step-item.current.is-block { border-color: var(--orange); background: #FFF5F2; color: var(--orange); }
     .st-mark { font-family: var(--font-mono); font-size: 12px; width: 14px; text-align: center; flex-shrink: 0; }
 
     .wb-term {
-      border-top: 1px solid var(--border); background: #050505; padding: 16px 24px;
-      font-family: var(--font-mono); font-size: 12px; line-height: 1.65; color: var(--text-muted);
-      min-height: 132px; overflow-x: auto;
+      background: var(--pine); color: rgba(235, 247, 242, 0.88);
+      padding: 18px 28px; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.65;
+      min-height: 128px; overflow-x: auto;
     }
     .wb-term pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
 
     .wb-controls {
-      border-top: 1px solid var(--border); background: #070707; padding: 12px 18px;
+      background: var(--cream); border-top: 1px solid var(--border); padding: 13px 20px;
       display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
     }
     .ctrl-group { display: flex; align-items: center; gap: 8px; }
-    .ctrl-btn {
-      font-size: 12.5px; padding: 6px 12px; border-radius: 6px;
-      border: 1px solid var(--border); background: var(--bg-panel); color: var(--text);
-      transition: all 0.15s; display: inline-flex; align-items: center; gap: 6px;
-    }
-    .ctrl-btn:hover:not(:disabled) { border-color: var(--border-strong); background: #1b1b1b; }
-    .ctrl-btn:disabled { opacity: 0.35; cursor: not-allowed; }
-    .ctrl-btn.playing { border-color: rgba(16,185,129,0.45); color: var(--green); }
-    .step-counter { font-family: var(--font-mono); font-size: 12px; color: var(--text-muted); padding: 0 8px; }
+    .step-counter { font-family: var(--font-mono); font-size: 12.5px; font-weight: 600; color: var(--ink-soft); padding: 0 8px; }
+    .mini-btn:disabled { opacity: 0.35; cursor: not-allowed; }
 
-    /* Act 4: Onboarding Generator */
-    .onboard-steps { display: flex; flex-direction: column; gap: 24px; }
-    .topology-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    /* ACT 5: ONBOARDING GENERATOR */
+    .onboard-steps { display: flex; flex-direction: column; gap: 20px; }
+    .topology-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
     .topo-card {
-      text-align: left; padding: 18px; border-radius: var(--radius);
-      border: 1px solid var(--border); background: var(--bg-elevated); transition: all 0.15s;
-      display: flex; flex-direction: column; gap: 6px;
+      text-align: left; padding: 22px; border-radius: var(--radius-md);
+      border: 1px solid var(--border); background: var(--white); box-shadow: var(--shadow-sm);
+      transition: all 0.18s; display: flex; flex-direction: column; gap: 6px;
     }
-    .topo-card:hover { border-color: var(--border-strong); background: var(--bg-panel); }
-    .topo-card.active { border-color: var(--white); background: #141414; box-shadow: 0 0 0 1px rgba(255,255,255,0.2); }
-    .topo-title { font-size: 15px; font-weight: 600; color: var(--white); display: flex; align-items: center; justify-content: space-between; }
-    .topo-tag { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); }
-    .topo-desc { font-size: 13px; color: var(--text-muted); }
+    .topo-card:hover { border-color: var(--border-strong); transform: translateY(-1px); }
+    .topo-card.active { border-color: var(--ink); box-shadow: 0 0 0 1.5px var(--ink), var(--shadow-md); }
+    .topo-title { font-size: 16px; font-weight: 700; color: var(--ink); display: flex; align-items: center; justify-content: space-between; }
+    .topo-tag { font-family: var(--font-mono); font-size: 11px; color: var(--green); background: var(--mint-bg); padding: 2px 9px; border-radius: 999px; }
+    .topo-desc { font-size: 13.5px; color: var(--ink-soft); }
 
     .work-name-bar {
-      border: 1px solid var(--border); background: var(--bg-elevated); border-radius: var(--radius);
-      padding: 18px 20px; display: flex; align-items: center; justify-content: space-between; gap: 20px; flex-wrap: wrap;
+      background: var(--white); border: 1px solid var(--border); border-radius: var(--radius-md);
+      padding: 18px 22px; display: flex; align-items: center; justify-content: space-between; gap: 20px; flex-wrap: wrap;
+      box-shadow: var(--shadow-sm);
     }
-    .work-input-wrap { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-    .work-input-label { font-size: 13px; font-weight: 500; color: var(--white); }
+    .work-input-wrap { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .work-input-label { font-size: 14px; font-weight: 600; color: var(--ink); }
     .work-input {
-      font-family: var(--font-mono); font-size: 14px; padding: 8px 12px; border-radius: 8px;
-      border: 1px solid var(--border-strong); background: #000; color: var(--white); width: 200px; outline: none;
+      font-family: var(--font-mono); font-size: 14px; font-weight: 600; padding: 9px 14px; border-radius: 10px;
+      border: 1.5px solid var(--border-strong); background: var(--cream); color: var(--ink); width: 200px; outline: none;
     }
-    .work-input:focus { border-color: var(--white); }
-    .work-explain { font-size: 12.5px; color: var(--text-muted); max-width: 560px; }
+    .work-input:focus { border-color: var(--ink); background: var(--white); }
+    .work-explain { font-size: 13px; color: var(--ink-soft); max-width: 560px; }
 
     .output-grid { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 18px; }
     .code-card {
-      border: 1px solid var(--border); background: var(--bg-elevated); border-radius: var(--radius);
-      overflow: hidden; display: flex; flex-direction: column;
+      background: var(--white); border: 1px solid var(--border); border-radius: var(--radius);
+      overflow: hidden; display: flex; flex-direction: column; box-shadow: var(--shadow-sm);
     }
-    .code-card.recommended { border-color: rgba(255,255,255,0.24); }
+    .code-card.recommended { border-color: rgba(16, 36, 33, 0.24); box-shadow: var(--shadow-md); }
     .code-head {
-      padding: 12px 16px; border-bottom: 1px solid var(--border); background: #070707;
+      padding: 14px 18px; border-bottom: 1px solid var(--border); background: var(--cream);
       display: flex; align-items: center; justify-content: space-between; gap: 10px;
     }
-    .code-title { font-size: 13px; font-weight: 600; color: var(--white); display: flex; align-items: center; gap: 8px; }
+    .code-title { font-size: 13.5px; font-weight: 700; color: var(--ink); display: flex; align-items: center; gap: 8px; }
     .rec-pill {
-      font-family: var(--font-mono); font-size: 10px; padding: 2px 7px; border-radius: 999px;
-      background: var(--white); color: #000; font-weight: 600;
+      font-family: var(--font-mono); font-size: 10.5px; padding: 2px 8px; border-radius: 999px;
+      background: var(--orange); color: var(--white); font-weight: 700;
     }
     .copy-btn {
-      font-family: var(--font-mono); font-size: 11.5px; padding: 5px 10px; border-radius: 6px;
-      border: 1px solid var(--border-strong); color: var(--text); transition: all 0.15s;
+      font-family: var(--font-mono); font-size: 12px; font-weight: 600; padding: 6px 12px; border-radius: 999px;
+      border: 1px solid var(--border-strong); background: var(--white); color: var(--ink); transition: all 0.15s;
     }
-    .copy-btn:hover { background: rgba(255,255,255,0.08); }
-    .copy-btn.copied { border-color: rgba(16,185,129,0.5); color: var(--green); background: var(--green-bg); }
+    .copy-btn:hover { background: var(--ink); color: var(--white); border-color: var(--ink); }
+    .copy-btn.copied { background: var(--green); color: var(--white); border-color: var(--green); }
     .code-body {
-      padding: 16px; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.7;
-      color: #d4d4d8; white-space: pre-wrap; word-break: break-word; flex: 1; background: #040404;
+      padding: 18px 20px; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.75;
+      color: var(--ink); white-space: pre-wrap; word-break: break-word; flex: 1; background: var(--white);
     }
+    .code-body.dark { background: var(--pine); color: rgba(235, 247, 242, 0.9); }
 
-    .signals-row {
-      margin-top: 24px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px;
-    }
+    .signals-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
     .signal-card {
-      border: 1px solid var(--border); background: var(--bg-elevated); border-radius: var(--radius-sm);
-      padding: 14px 16px; font-size: 13px; color: var(--text-muted);
+      background: var(--white); border: 1px solid var(--border); border-radius: var(--radius-sm);
+      padding: 16px 18px; font-size: 13.5px; color: var(--ink-soft); box-shadow: var(--shadow-sm);
     }
-    .signal-card strong { display: block; color: var(--white); font-size: 13.5px; margin-bottom: 4px; }
-    .signal-card code { font-family: var(--font-mono); font-size: 12px; color: var(--green); }
+    .signal-card strong { display: block; color: var(--ink); font-size: 14px; margin-bottom: 4px; }
+    .signal-card code { font-family: var(--font-mono); font-size: 12px; color: var(--green); font-weight: 600; }
+
+    /* Closing Banner (echoing frame_25) */
+    .closing {
+      text-align: center; padding: 92px 0 84px;
+      border-top: 1px solid var(--border);
+    }
+    .closing h2 { margin-bottom: 12px; }
+    .closing-sub { font-size: 20px; font-weight: 700; color: var(--green); margin-bottom: 28px; }
 
     footer {
-      border-top: 1px solid var(--border); padding: 36px 0; font-size: 13px; color: var(--text-subtle);
+      border-top: 1px solid var(--border); padding: 32px 0; font-size: 13px; color: var(--ink-muted);
+      background: rgba(255, 255, 255, 0.45);
     }
     .footer-inner { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-    .footer-links { display: flex; gap: 20px; }
-    .footer-links a:hover { color: var(--white); }
+    .footer-links { display: flex; gap: 22px; font-weight: 500; }
+    .footer-links a:hover { color: var(--ink); }
 
-    @media (max-width: 920px) {
-      .hero-grid, .term-grid, .wb-body, .output-grid, .topology-grid, .signals-row { grid-template-columns: 1fr; }
-      .compare-pills { grid-template-columns: repeat(2, 1fr); }
+    @media (max-width: 960px) {
+      .cap-span-2, .cap-span-3 { grid-column: span 6; }
+      .roles-bar, .topology-grid, .output-grid, .signals-row, .wb-body { grid-template-columns: 1fr; }
+      .mw-human, .mw-ai { grid-template-columns: 1fr; gap: 12px; padding: 24px; }
       .wb-sidebar { border-right: none; border-bottom: 1px solid var(--border); }
       .nav-links { display: none; }
     }
-    @media (max-width: 560px) {
-      .compare-pills, .step-list, .pipe-split { grid-template-columns: 1fr; }
-      section { padding: 64px 0; }
+    @media (max-width: 600px) {
+      .step-list { grid-template-columns: 1fr; }
+      section { padding: 72px 0; }
+      .hero { padding: 68px 0 64px; }
     }
   </style>
 </head>
 <body>
+  <!-- Reusable Starburst SVG definition -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="star-mark" viewBox="0 0 64 64">
+        <path fill="#F2542D" d="M27.5 6h9v14.8l12.8-7.4 4.5 7.8L41 28.6V35.4l12.8 7.4-4.5 7.8-12.8-7.4V58h-9V43.2l-12.8 7.4-4.5-7.8L23 35.4v-6.8l-12.8-7.4 4.5-7.8 12.8 7.4V6z"/>
+        <circle cx="32" cy="32" r="5.5" fill="currentColor"/>
+      </symbol>
+    </defs>
+  </svg>
+
   <header>
     <div class="container nav-inner">
       <a class="brand" href="#top">
-        <span class="brand-mark">wf</span>
+        <svg class="brand-star" width="24" height="24" style="color: var(--cream)"><use href="#star-mark"/></svg>
         <span>Code Home Repo</span>
-        <span class="version-pill">v5.1</span>
       </a>
       <nav class="nav-links">
-        <a href="#compare" data-i18n="nav.compare">为什么需要</a>
+        <a href="#meanwhile" data-i18n="nav.meanwhile">与此同时</a>
+        <a href="#capabilities" data-i18n="nav.capabilities">五大能力</a>
         <a href="#workbench" data-i18n="nav.workbench">交互演示</a>
         <a href="#onboarding" data-i18n="nav.onboarding">5 分钟接入</a>
       </nav>
@@ -421,7 +572,7 @@
           <button id="lang-zh" class="active" type="button">中文</button>
           <button id="lang-en" type="button">EN</button>
         </div>
-        <a class="btn-ghost" href="https://github.com/isMxy0934/code-home-repo" target="_blank" rel="noopener">GitHub ↗</a>
+        <a class="btn-nav" href="https://github.com/isMxy0934/code-home-repo" target="_blank" rel="noopener">GitHub ↗</a>
       </div>
     </div>
   </header>
@@ -429,187 +580,225 @@
   <main id="top">
     <!-- ACT 1: HERO -->
     <section class="hero">
-      <div class="container hero-grid">
-        <div>
-          <div class="hero-badge">
-            <span class="pulse-dot"></span>
-            <span data-i18n="hero.badge">面向 AI 编程的本地优先研发工作流系统 · Local-First Workflow System</span>
-          </div>
-          <h1 data-i18n="hero.h1">Your agents change.<br/>Your workflow stays.</h1>
-          <div class="hero-tagline-sub" data-i18n="hero.sub">AI 可以换，工程体系一直在。</div>
-          <p class="hero-lead" data-i18n="hero.lead">
-            轻量、本地优先、与具体 AI 工具解耦的研发工作流系统——让你的项目上下文、任务进度、做事方法、交付标准与复盘经验跨工具、跨会话持续积累，由不同的 Agent 按一致标准无缝接手执行。
-          </p>
-          <div class="hero-cta">
-            <button id="hero-play-btn" class="btn-primary" type="button">
-              <span>▶</span><span data-i18n="hero.ctaPlay">体验交互演示</span>
-            </button>
-            <a class="btn-secondary" href="#onboarding" data-i18n="hero.ctaStart">5 分钟接入项目</a>
-            <a class="btn-ghost" href="https://github.com/isMxy0934/code-home-repo" target="_blank" rel="noopener">GitHub ↗</a>
-          </div>
-          <div class="hero-meta">
-            <span data-i18n="hero.meta1">Python 3.10+ 标准库 · Git</span>
-            <span data-i18n="hero.meta2">常驻规则 &lt; 60 行 · Agent-agnostic</span>
-            <span data-i18n="hero.meta3">MIT License · Local-first</span>
-          </div>
-        </div>
-
-        <!-- Animated Engineering Pipeline -->
-        <div class="pipeline-card" aria-label="Live engineering pipeline">
-          <div class="win-bar">
-            <div class="win-dots"><span></span><span></span><span></span></div>
-            <span data-i18n="pipe.header">work/shop · 实时交付流水线</span>
-            <span id="pipe-step-tag">01 / 06</span>
-          </div>
-          <div class="pipe-body">
-            <div class="pipe-node" data-pstep="0">
-              <div class="pipe-left">
-                <span class="pipe-icon">01</span>
-                <div>
-                  <div class="pipe-title" data-i18n="pipe.n0">用户需求：实现跨仓订单导出</div>
-                  <div class="pipe-sub" data-i18n="pipe.s0">wf-grill · 自动加载 work/shop 多仓规则</div>
-                </div>
-              </div>
-              <span class="pipe-tag" data-ptag="0">PENDING</span>
-            </div>
-            <div class="pipe-connector" data-pconn="0"><i></i></div>
-
-            <div class="pipe-split">
-              <div class="pipe-node" data-pstep="1">
-                <div class="pipe-left">
-                  <span class="pipe-icon">A</span>
-                  <div>
-                    <div class="pipe-title" data-i18n="pipe.n1a">Backend Worktree</div>
-                    <div class="pipe-sub">feat/order-export</div>
-                  </div>
-                </div>
-                <span class="pipe-tag" data-ptag="1a">WAIT</span>
-              </div>
-              <div class="pipe-node" data-pstep="1">
-                <div class="pipe-left">
-                  <span class="pipe-icon">B</span>
-                  <div>
-                    <div class="pipe-title" data-i18n="pipe.n1b">Admin Web Worktree</div>
-                    <div class="pipe-sub">feat/order-export-ui</div>
-                  </div>
-                </div>
-                <span class="pipe-tag" data-ptag="1b">WAIT</span>
-              </div>
-            </div>
-            <div class="pipe-connector" data-pconn="1"><i></i></div>
-
-            <div class="pipe-node" data-pstep="2">
-              <div class="pipe-left">
-                <span class="pipe-icon">03</span>
-                <div>
-                  <div class="pipe-title" data-i18n="pipe.n2">独立代码审查（绑定代码版本）</div>
-                  <div class="pipe-sub" data-i18n="pipe.s2">wf-code-review · 独立子 Agent 审 diff，结论绑定 SHA</div>
-                </div>
-              </div>
-              <span class="pipe-tag" data-ptag="2">WAIT</span>
-            </div>
-            <div class="pipe-connector" data-pconn="2"><i></i></div>
-
-            <div class="pipe-node" data-pstep="3">
-              <div class="pipe-left">
-                <span class="pipe-icon">04</span>
-                <div>
-                  <div class="pipe-title" data-i18n="pipe.n3">可验证测试门禁（./wf gate run）</div>
-                  <div class="pipe-sub" id="pipe-gate-sub" data-i18n="pipe.s3">校验清洁工作树 + 各阶段实跑通过数 &gt; 0</div>
-                </div>
-              </div>
-              <span class="pipe-tag" data-ptag="3">WAIT</span>
-            </div>
-            <div class="pipe-connector" data-pconn="3"><i></i></div>
-
-            <div class="pipe-node" data-pstep="5">
-              <div class="pipe-left">
-                <span class="pipe-icon">05</span>
-                <div>
-                  <div class="pipe-title" data-i18n="pipe.n5">精确 SHA 推送与验收闭环</div>
-                  <div class="pipe-sub" data-i18n="pipe.s5">./wf gate push + ./wf task complete</div>
-                </div>
-              </div>
-              <span class="pipe-tag" data-ptag="5">WAIT</span>
-            </div>
-          </div>
-          <div class="pipe-footer">
-            <span class="pipe-log-text" id="pipe-log">$ ./wf work show --work shop</span>
-            <span style="color: var(--green); flex-shrink: 0;">LIVE</span>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- ACT 2: COMPARISON & GATE BLOCK DEMO -->
-    <section id="compare">
       <div class="container">
-        <div class="section-eyebrow" data-i18n="cmp.eyebrow">ACT 02 · WHY HOME REPO</div>
-        <h2 data-i18n="cmp.title">为什么只靠 Prompt 约束不住 AI？</h2>
-        <p class="section-desc" data-i18n="cmp.desc">
-          单靠对话提示词，AI 随时会跳测试、拿旧结果当通过、或者在脏分支里越权推送。Home Repo 把关键刹车交给确定性 CLI：哪怕 AI 想蒙混过关，门禁也会在推送前把它硬拦下来。
-        </p>
-
-        <div class="compare-pills" id="compare-pills"></div>
-
-        <div class="compare-controls">
-          <span class="compare-hint" data-i18n="cmp.hint">同题实时对比：开发「跨仓订单导出」并故意触发 1 条集成测试失败</span>
-          <div class="ctrl-group">
-            <button id="cmp-replay" class="ctrl-btn" type="button">↻ <span data-i18n="cmp.replay">重播拦截对比</span></button>
-          </div>
+        <div class="hero-star-wrap">
+          <svg class="brand-star" width="38" height="38" style="color: var(--white)"><use href="#star-mark"/></svg>
         </div>
-
-        <div class="term-grid">
-          <div class="term-card">
-            <div class="term-head">
-              <span data-i18n="cmp.leftTitle">普通 AI 开发（仅靠 Prompt）</span>
-              <span id="cmp-left-badge" class="status-chip">RUNNING</span>
-            </div>
-            <div id="cmp-left-lines" class="term-lines"></div>
+        <div class="hero-pill">
+          <span class="hero-pill-dot"></span>
+          <span data-i18n="hero.pill">面向 AI 编程的本地优先研发工作流系统 · Local-First</span>
+        </div>
+        <h1 data-i18n="hero.h1">Your agents change.<br/>Your workflow stays.</h1>
+        <div class="hero-statement-1" data-i18n="hero.s1">AI 可以换，<span class="accent-green">工程体系一直在。</span></div>
+        <div class="hero-statement-2" data-i18n="hero.s2">让 AI 自主推进研发，让人始终掌握决策权。</div>
+        <p class="hero-lead" data-i18n="hero.lead">
+          一套独立于具体 AI 编程工具的本地研发工作流。统一沉淀你的项目上下文、任务状态、工程方法、交付标准与复盘经验——让不同的 AI Agent 接手同一项工作，按一致标准推进，而关键决策始终掌握在你手中。
+        </p>
+        <div class="hero-cta">
+          <button id="hero-play-btn" class="btn-primary" type="button">
+            <span>▶</span><span data-i18n="hero.ctaPlay">体验「与此同时」平行演示</span>
+          </button>
+          <a class="btn-secondary" href="#onboarding" data-i18n="hero.ctaStart">5 分钟接入项目</a>
+        </div>
+        <div class="cli-capsule">
+          <div class="cli-capsule-cmd">
+            <span class="prompt">$</span>
+            <span id="hero-cmd-text">git clone https://github.com/isMxy0934/code-home-repo.git &amp;&amp; cd code-home-repo &amp;&amp; ./wf demo</span>
           </div>
-          <div class="term-card featured">
-            <div class="term-head">
-              <span data-i18n="cmp.rightTitle">使用 Code Home Repo（确定性门禁）</span>
-              <span id="cmp-right-badge" class="status-chip">RUNNING</span>
-            </div>
-            <div id="cmp-right-lines" class="term-lines"></div>
-          </div>
+          <button id="hero-copy-btn" class="cli-capsule-btn" type="button" title="Copy command">✓</button>
+        </div>
+        <div class="hero-meta">
+          <span data-i18n="hero.meta1">Python 3.10+ 标准库 · Git</span>
+          <span data-i18n="hero.meta2">Agent-agnostic · 工具无关</span>
+          <span data-i18n="hero.meta3">常驻规则 &lt; 60 行 · MIT License</span>
         </div>
       </div>
     </section>
 
-    <!-- ACT 3: INTERACTIVE WORKBENCH -->
+    <!-- ACT 2: MEANWHILE (Two Parallel Worlds) -->
+    <section id="meanwhile">
+      <div class="container">
+        <div class="section-header centered">
+          <div class="eyebrow orange" data-i18n="mw.eyebrow">MEANWHILE · 与此同时</div>
+          <h2 data-i18n="mw.title">两个平行世界，只在决策时交汇</h2>
+          <p class="section-desc" data-i18n="mw.desc">
+            你不需要盯着 AI 走完每一个步骤。当目标、规则与交付标准明确，研发在后台持续推进——哪怕中途换了 Agent 或测试报红自修，都不打扰你；只有在需要人做决定的时刻，橙色连线才会接通。
+          </p>
+        </div>
+
+        <div class="meanwhile-stage">
+          <div class="mw-timeline-bar">
+            <div class="mw-times" id="mw-times"></div>
+            <div class="mw-ctrl">
+              <button id="mw-prev" class="mini-btn" type="button">◀</button>
+              <button id="mw-next" class="mini-btn" type="button">▶</button>
+              <button id="mw-play" class="mini-btn active" type="button" data-i18n="mw.pause">⏸ 暂停</button>
+            </div>
+          </div>
+
+          <div class="mw-human">
+            <div class="mw-world-tag human" data-i18n="mw.humanTag">人的世界</div>
+            <div>
+              <div class="mw-human-title" id="mw-human-title"></div>
+              <div class="mw-human-desc" id="mw-human-desc"></div>
+            </div>
+            <div class="mw-mood-pill" id="mw-mood-pill"></div>
+          </div>
+
+          <div class="mw-bridge" id="mw-bridge">
+            <div class="mw-bridge-line"></div>
+            <div class="mw-bridge-badge" id="mw-bridge-badge"></div>
+          </div>
+
+          <div class="mw-ai">
+            <div class="mw-world-tag ai" data-i18n="mw.aiTag">AI 工程空间</div>
+            <div>
+              <div class="mw-ai-title" id="mw-ai-title"></div>
+              <div class="mw-ai-desc" id="mw-ai-desc"></div>
+              <div class="mw-ai-cmd" id="mw-ai-cmd"></div>
+            </div>
+            <div class="mw-ai-status" id="mw-ai-status"></div>
+          </div>
+        </div>
+
+        <div class="mw-legend">
+          <div class="legend-items">
+            <span class="legend-item"><i class="legend-dot" style="background: var(--orange)"></i><span data-i18n="mw.legHuman">橙色节点：人的决策、授权与签收</span></span>
+            <span class="legend-item"><i class="legend-dot" style="background: var(--green)"></i><span data-i18n="mw.legAi">绿色节点：AI 按规范自主推进</span></span>
+          </div>
+          <span data-i18n="mw.legTip">重点看 09:40（换 Agent 无缝接续）与 10:00（接咖啡 vs 报红自修转绿）</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ACT 3: FIVE CAPABILITIES (Video 01/05 ~ 05/05 Bento Grid) -->
+    <section id="capabilities">
+      <div class="container">
+        <div class="section-header">
+          <div class="eyebrow" data-i18n="cap.eyebrow">FIVE CAPABILITIES · 五大核心能力</div>
+          <h2 data-i18n="cap.title">你的工程资产，独立于任何 AI 厂商</h2>
+          <p class="section-desc" data-i18n="cap.desc">
+            单仓或单 Agent 即可立即受益，多仓协同与多 Agent 交接进一步放大价值。把原本散落在脑子和聊天记录里的做事方法，变成可继承、可验证、可演进的本地能力。
+          </p>
+        </div>
+
+        <div class="cap-grid">
+          <div class="cap-card cap-span-2 dark-pine">
+            <div>
+              <div class="cap-top"><span>01 / 05</span><span>Work · Repo · Rules</span></div>
+              <div class="cap-title" data-i18n="cap.c1t">工程上下文</div>
+              <div class="cap-en">Context</div>
+            </div>
+            <p class="cap-desc" data-i18n="cap.c1d">按公司或产品域划分独立 Work（工作空间），统一管理多仓路径、可改/只读边界与专属规则（rules.md），不再反复复制粘贴背景。</p>
+            <div class="cap-tags">
+              <span class="cap-tag">work/&lt;Work&gt;/</span>
+              <span class="cap-tag">active / reference</span>
+              <span class="cap-tag">rules.md</span>
+            </div>
+          </div>
+
+          <div class="cap-card cap-span-2">
+            <div>
+              <div class="cap-top"><span>02 / 05</span><span>Task · Plan · Issue</span></div>
+              <div class="cap-title" data-i18n="cap.c2t">研发连续性</div>
+              <div class="cap-en">Continuity</div>
+            </div>
+            <p class="cap-desc" data-i18n="cap.c2d">Idea、Issue、Plan、Task 全部以 Markdown 主存储落本地，进度与决策独立于聊天会话；换个会话或换个 Agent，一条 task context 立即续接。</p>
+            <div class="cap-tags">
+              <span class="cap-tag">./wf dashboard</span>
+              <span class="cap-tag">./wf task context</span>
+              <span class="cap-tag">SQLite FTS5</span>
+            </div>
+          </div>
+
+          <div class="cap-card cap-span-2">
+            <div>
+              <div class="cap-top"><span>03 / 05</span><span>Skills · CLI · Worktree</span></div>
+              <div class="cap-title" data-i18n="cap.c3t">工程执行</div>
+              <div class="cap-en">Execution</div>
+            </div>
+            <p class="cap-desc" data-i18n="cap.c3d">常驻规则压在 60 行以内，16 个按需 Skills + 标准化 ./wf CLI 指导 Agent 建隔离 Worktree、启动联调环境，按你验证过的方式干活。</p>
+            <div class="cap-tags">
+              <span class="cap-tag">16 wf-* Skills</span>
+              <span class="cap-tag">./wf worktree</span>
+              <span class="cap-tag">./wf env</span>
+            </div>
+          </div>
+
+          <div class="cap-card cap-span-3">
+            <div>
+              <div class="cap-top"><span>04 / 05</span><span>Gate · Review · Case · Verify</span></div>
+              <div class="cap-title" data-i18n="cap.c4t">可信验证</div>
+              <div class="cap-en">Verification</div>
+            </div>
+            <p class="cap-desc" data-i18n="cap.c4d">按风险分级（light / standard）；支持独立代码审查（绑定代码版本）、清洁树测试门禁与精确 SHA 推送、固定版本用例与不可变 Verify 同口径复测对比。</p>
+            <div class="verify-mini">
+              <div class="verify-row">
+                <div class="verify-cell"><span>#8041</span><span>12/12</span></div>
+                <span class="verify-check">✓</span>
+                <div class="verify-cell"><span>#8041</span><span>12/12</span></div>
+              </div>
+              <div class="verify-row">
+                <div class="verify-cell"><span>#8042</span><span>12/12</span></div>
+                <span class="verify-check">✓</span>
+                <div class="verify-cell"><span>#8042</span><span>12/12</span></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="cap-card cap-span-3 dark-pine">
+            <div>
+              <div class="cap-top"><span>05 / 05</span><span>Feedback · Retro · Verification Skills</span></div>
+              <div class="cap-title" data-i18n="cap.c5t">持续演进</div>
+              <div class="cap-en">Evolution</div>
+            </div>
+            <p class="cap-desc" data-i18n="cap.c5d">平时静默记反馈、本机自动采集脱敏执行遥测（./wf retro stats），定期通过 wf-retro 经人工确认后把高频经验下沉成脚本与可复用验证剧本，并给冗余规则做减法。</p>
+            <div class="cap-tags">
+              <span class="cap-tag">./wf feedback</span>
+              <span class="cap-tag">./wf retro stats</span>
+              <span class="cap-tag">Verification Skills</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="roles-bar" id="roles-bar"></div>
+      </div>
+    </section>
+
+    <!-- ACT 4: INTERACTIVE WORKBENCH -->
     <section id="workbench">
       <div class="container">
-        <div class="section-eyebrow" data-i18n="wb.eyebrow">ACT 03 · INTERACTIVE DEMO</div>
-        <h2 data-i18n="wb.title">亲自点一遍真实开发全流程</h2>
-        <p class="section-desc" data-i18n="wb.desc">
-          无需安装任何环境。切换下方 3 个典型研发场景，按步骤点击或开启自动播放，观察 Agent 如何加载多仓上下文、隔离开发、被门禁拦截再修复交付。
-        </p>
+        <div class="section-header">
+          <div class="eyebrow" data-i18n="wb.eyebrow">INTERACTIVE DEMO · 交互工作台</div>
+          <h2 data-i18n="wb.title">亲自点一遍真实研发闭环</h2>
+          <p class="section-desc" data-i18n="wb.desc">
+            无需安装任何依赖。切换 3 个典型研发场景，按步骤查看 Agent 如何读取多仓上下文、隔离开发、跨 Agent 接力、被测试门禁拦截再修复交付。
+          </p>
+        </div>
 
         <div class="scenario-tabs" id="scenario-tabs"></div>
 
         <div class="workbench">
-          <div class="win-bar">
+          <div class="wb-bar">
             <div class="win-dots"><span></span><span></span><span></span></div>
-            <span id="wb-win-title">Code Home Repo · Interactive Workbench</span>
-            <span id="wb-win-hint" data-i18n="wb.keyhint">支持键盘 ← / → 切步</span>
+            <span>Code Home Repo · Interactive Workbench</span>
+            <span data-i18n="wb.keyhint">支持键盘 ← / → 切步</span>
           </div>
           <div class="wb-body">
             <aside class="wb-sidebar">
               <div>
-                <div class="sb-label" data-i18n="wb.sbWork">WORK (SPACE)</div>
+                <div class="sb-label">WORK (SPACE)</div>
                 <div class="sb-item lit"><span>◉ shop</span><span class="sb-badge active">active</span></div>
                 <div class="sb-item" id="sb-repo-backend"><span>├ backend</span><span class="sb-badge active">active</span></div>
                 <div class="sb-item" id="sb-repo-admin"><span>├ admin</span><span class="sb-badge active">active</span></div>
                 <div class="sb-item" id="sb-repo-web"><span>└ web</span><span class="sb-badge ref">ref</span></div>
               </div>
               <div>
-                <div class="sb-label" data-i18n="wb.sbTrees">WORKTREES</div>
+                <div class="sb-label">WORKTREES</div>
                 <div id="sb-trees"></div>
               </div>
               <div>
-                <div class="sb-label" data-i18n="wb.sbTask">TASK STATE</div>
+                <div class="sb-label">TASK STATE</div>
                 <div id="sb-task"></div>
               </div>
             </aside>
@@ -630,26 +819,28 @@
           </div>
           <div class="wb-controls">
             <div class="ctrl-group">
-              <button id="wb-prev" class="ctrl-btn" type="button">◀ <span data-i18n="wb.prev">上一步</span></button>
+              <button id="wb-prev" class="mini-btn" type="button">◀ <span data-i18n="wb.prev">上一步</span></button>
               <span class="step-counter" id="wb-counter">01 / 07</span>
-              <button id="wb-next" class="ctrl-btn" type="button"><span data-i18n="wb.next">下一步</span> ▶</button>
+              <button id="wb-next" class="mini-btn" type="button"><span data-i18n="wb.next">下一步</span> ▶</button>
             </div>
             <div class="ctrl-group">
-              <button id="wb-autoplay" class="ctrl-btn" type="button">▶ <span data-i18n="wb.play">自动播放</span></button>
+              <button id="wb-autoplay" class="mini-btn" type="button">▶ <span data-i18n="wb.play">自动播放</span></button>
             </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- ACT 4: INTERACTIVE ONBOARDING GENERATOR -->
+    <!-- ACT 5: 5-MINUTE ONBOARDING -->
     <section id="onboarding">
       <div class="container">
-        <div class="section-eyebrow" data-i18n="ob.eyebrow">ACT 04 · 5-MINUTE ONBOARDING</div>
-        <h2 data-i18n="ob.title">选好你的项目形态，让 AI 带你初始化</h2>
-        <p class="section-desc" data-i18n="ob.desc">
-          不需要背 CLI 参数。克隆仓库后，在根目录打开你习惯的 AI 编程工具，把下方生成的开场白发给它，AI 会自动通过 wf-onboarding 引导你完成探测、权限确认与环境校验。
-        </p>
+        <div class="section-header">
+          <div class="eyebrow orange" data-i18n="ob.eyebrow">5-MINUTE SETUP · 零基础接入</div>
+          <h2 data-i18n="ob.title">选好你的项目形态，让 AI 带你初始化</h2>
+          <p class="section-desc" data-i18n="ob.desc">
+            不需要提前背 CLI 命令。下载仓库后，在根目录打开你习惯的 AI 编程工具，把下面生成的开场白发给它，AI 会自动通过 wf-onboarding 引导你完成探测、权限确认与环境校验。
+          </p>
+        </div>
 
         <div class="onboard-steps">
           <div class="topology-grid" id="topo-grid"></div>
@@ -660,7 +851,7 @@
               <input id="work-name-input" class="work-input" type="text" value="acme" maxlength="32" spellcheck="false" />
             </div>
             <div class="work-explain" data-i18n="ob.workExplain">
-              Work = 独立工作空间（按公司、产品域或个人副业命名），一个 Work 下统一管理多个协同开发的代码仓库，不同 Work 彼此完全隔离。
+              Work 按公司、产品域或个人副业划分，一个 Work 下可统一管理一个或多个协同仓库，不同 Work 彼此完全隔离。
             </div>
           </div>
 
@@ -681,7 +872,7 @@
                 <div class="code-title" data-i18n="ob.cliTitle">或直接运行 CLI（零污染演示 + 初始化）</div>
                 <button id="copy-cli" class="copy-btn" type="button" data-i18n="ob.copy">复制</button>
               </div>
-              <pre id="gen-cli" class="code-body"></pre>
+              <pre id="gen-cli" class="code-body dark"></pre>
             </div>
           </div>
 
@@ -689,11 +880,26 @@
         </div>
       </div>
     </section>
+
+    <!-- CLOSING STATEMENT -->
+    <section class="closing">
+      <div class="container">
+        <div class="hero-star-wrap" style="margin-bottom: 22px;">
+          <svg class="brand-star" width="34" height="34" style="color: var(--white)"><use href="#star-mark"/></svg>
+        </div>
+        <h2 data-i18n="close.h2">让 AI 自主推进研发，让人始终掌握决策权。</h2>
+        <div class="closing-sub" data-i18n="close.sub">AI 可以换，工程体系一直在。 · Your agents change. Your workflow stays.</div>
+        <div class="hero-cta" style="margin-bottom: 0;">
+          <a class="btn-primary" href="https://github.com/isMxy0934/code-home-repo" target="_blank" rel="noopener">GitHub · isMxy0934/code-home-repo ↗</a>
+          <a class="btn-secondary" href="https://github.com/isMxy0934/code-home-repo/blob/main/docs/workflow.md" target="_blank" rel="noopener" data-i18n="close.docs">阅读完整 CLI 契约</a>
+        </div>
+      </div>
+    </section>
   </main>
 
   <footer>
     <div class="container footer-inner">
-      <div>Code Home Repo · MIT License · Local-First Engineering Workflow System for AI Coding</div>
+      <div>Code Home Repo · MIT License · Local-First Engineering Workflow System</div>
       <div class="footer-links">
         <a href="https://github.com/isMxy0934/code-home-repo" target="_blank" rel="noopener">GitHub</a>
         <a href="https://github.com/isMxy0934/code-home-repo/blob/main/README.md" target="_blank" rel="noopener">README</a>
@@ -705,173 +911,328 @@
   <script>
     const I18N = {
       zh: {
-        "nav.compare": "为什么需要",
+        "nav.meanwhile": "与此同时",
+        "nav.capabilities": "五大能力",
         "nav.workbench": "交互演示",
         "nav.onboarding": "5 分钟接入",
-        "hero.badge": "面向 AI 编程的本地优先研发工作流系统 · Local-First Workflow System",
+        "hero.pill": "面向 AI 编程的本地优先研发工作流系统 · Local-First",
         "hero.h1": "Your agents change.<br/>Your workflow stays.",
-        "hero.sub": "AI 可以换，工程体系一直在。",
-        "hero.lead": "轻量、本地优先、与具体 AI 工具解耦的研发工作流系统——让你的项目上下文、任务进度、做事方法、交付标准与复盘经验跨工具、跨会话持续积累，由不同的 Agent 按一致标准无缝接手执行。",
-        "hero.ctaPlay": "体验交互演示",
+        "hero.s1": "AI 可以换，<span class=\"accent-green\">工程体系一直在。</span>",
+        "hero.s2": "让 AI 自主推进研发，让人始终掌握决策权。",
+        "hero.lead": "一套独立于具体 AI 编程工具的本地研发工作流。统一沉淀你的项目上下文、任务状态、工程方法、交付标准与复盘经验——让不同的 AI Agent 接手同一项工作，按一致标准推进，而关键决策始终掌握在你手中。",
+        "hero.ctaPlay": "体验「与此同时」平行演示",
         "hero.ctaStart": "5 分钟接入项目",
         "hero.meta1": "Python 3.10+ 标准库 · Git",
-        "hero.meta2": "常驻规则 < 60 行 · Agent-agnostic",
-        "hero.meta3": "MIT License · Local-first",
-        "pipe.header": "work/shop · 实时交付流水线",
-        "pipe.n0": "用户需求：实现跨仓订单导出",
-        "pipe.s0": "wf-grill · 自动加载 work/shop 多仓规则",
-        "pipe.n1a": "Backend Worktree",
-        "pipe.n1b": "Admin Web Worktree",
-        "pipe.n2": "独立代码审查（绑定代码版本）",
-        "pipe.s2": "wf-code-review · 独立子 Agent 审 diff，结论绑定 SHA",
-        "pipe.n3": "可验证测试门禁（./wf gate run）",
-        "pipe.s3": "校验清洁工作树 + 各阶段实跑通过数 > 0",
-        "pipe.n5": "精确 SHA 推送与验收闭环",
-        "pipe.s5": "./wf gate push + ./wf task complete",
-        "cmp.eyebrow": "ACT 02 · FIVE CAPABILITIES",
-        "cmp.title": "换掉 AI 工具后，你的工程资产还剩多少？",
-        "cmp.desc": "单靠聊天上下文与口头约束，换个会话就要重述项目，AI 也容易跳测试或拿旧结果交差。Home Repo 把上下文、状态、方法、验证标准与复盘经验沉淀在本地，让关键步骤可重复、可验证、可继承。",
-        "cmp.hint": "同题实时对比：开发「跨仓订单导出」并故意触发 1 条集成测试失败",
-        "cmp.replay": "重播拦截对比",
-        "cmp.leftTitle": "仅靠聊天与 Prompt 的开发方式",
-        "cmp.rightTitle": "使用 Code Home Repo（标准化工作流 + 门禁）",
-        "wb.eyebrow": "ACT 03 · INTERACTIVE DEMO",
-        "wb.title": "亲自点一遍真实开发全流程",
-        "wb.desc": "无需安装任何环境。切换下方 3 个典型研发场景，按步骤点击或开启自动播放，观察 Agent 如何加载多仓上下文、隔离开发、被门禁拦截再修复交付。",
+        "hero.meta2": "Agent-agnostic · 工具无关",
+        "hero.meta3": "常驻规则 < 60 行 · MIT License",
+        "mw.eyebrow": "MEANWHILE · 与此同时",
+        "mw.title": "两个平行世界，只在决策时交汇",
+        "mw.desc": "你不需要盯着 AI 走完每一个步骤。当目标、规则与交付标准明确，研发在后台持续推进——哪怕中途换了 Agent 或测试报红自修，都不打扰你；只有在需要人做决定的时刻，橙色连线才会接通。",
+        "mw.humanTag": "人的世界",
+        "mw.aiTag": "AI 工程空间",
+        "mw.play": "▶ 自动播放",
+        "mw.pause": "⏸ 暂停",
+        "mw.legHuman": "橙色节点：人的决策、授权与签收",
+        "mw.legAi": "绿色节点：AI 按规范自主推进",
+        "mw.legTip": "重点看 09:40（换 Agent 无缝接续）与 10:00（接咖啡 vs 报红自修转绿）",
+        "cap.eyebrow": "FIVE CAPABILITIES · 五大核心能力",
+        "cap.title": "你的工程资产，独立于任何 AI 厂商",
+        "cap.desc": "单仓或单 Agent 即可立即受益，多仓协同与多 Agent 交接进一步放大价值。把原本散落在脑子和聊天记录里的做事方法，变成可继承、可验证、可演进的本地能力。",
+        "cap.c1t": "工程上下文",
+        "cap.c1d": "按公司或产品域划分独立 Work（工作空间），统一管理多仓路径、可改/只读边界与专属规则（rules.md），不再反复复制粘贴背景。",
+        "cap.c2t": "研发连续性",
+        "cap.c2d": "Idea、Issue、Plan、Task 全部以 Markdown 主存储落本地，进度与决策独立于聊天会话；换个会话或换个 Agent，一条 task context 立即续接。",
+        "cap.c3t": "工程执行",
+        "cap.c3d": "常驻规则压在 60 行以内，16 个按需 Skills + 标准化 ./wf CLI 指导 Agent 建隔离 Worktree、启动联调环境，按你验证过的方式干活。",
+        "cap.c4t": "可信验证",
+        "cap.c4d": "按风险分级（light / standard）；支持独立代码审查（绑定代码版本）、清洁树测试门禁与精确 SHA 推送、固定版本用例与不可变 Verify 同口径复测对比。",
+        "cap.c5t": "持续演进",
+        "cap.c5d": "平时静默记反馈、本机自动采集脱敏执行遥测（./wf retro stats），定期通过 wf-retro 经人工确认后把高频经验下沉成脚本与可复用验证剧本，并给冗余规则做减法。",
+        "wb.eyebrow": "INTERACTIVE DEMO · 交互工作台",
+        "wb.title": "亲自点一遍真实研发闭环",
+        "wb.desc": "无需安装任何依赖。切换 3 个典型研发场景，按步骤查看 Agent 如何读取多仓上下文、隔离开发、跨 Agent 接力、被测试门禁拦截再修复交付。",
         "wb.keyhint": "支持键盘 ← / → 切步",
-        "wb.sbWork": "WORK (SPACE)",
-        "wb.sbTrees": "WORKTREES",
-        "wb.sbTask": "TASK STATE",
         "wb.prev": "上一步",
         "wb.next": "下一步",
         "wb.play": "自动播放",
         "wb.pause": "暂停播放",
-        "ob.eyebrow": "ACT 04 · 5-MINUTE ONBOARDING",
+        "ob.eyebrow": "5-MINUTE SETUP · 零基础接入",
         "ob.title": "选好你的项目形态，让 AI 带你初始化",
-        "ob.desc": "不需要背 CLI 参数。克隆仓库后，在根目录打开你习惯的 AI 编程工具，把下方生成的开场白发给它，AI 会自动通过 wf-onboarding 引导你完成探测、权限确认与环境校验。",
+        "ob.desc": "不需要提前背 CLI 命令。下载仓库后，在根目录打开你习惯的 AI 编程工具，把下面生成的开场白发给它，AI 会自动通过 wf-onboarding 引导你完成探测、权限确认与环境校验。",
         "ob.workLabel": "为你的工作空间（Work）起个名字：",
-        "ob.workExplain": "Work = 独立工作空间（按公司、产品域或个人副业命名），一个 Work 下统一管理多个协同开发的代码仓库，不同 Work 彼此完全隔离。",
+        "ob.workExplain": "Work 按公司、产品域或个人副业划分，一个 Work 下可统一管理一个或多个协同仓库，不同 Work 彼此完全隔离。",
         "ob.promptTitle": "直接复制给你的 AI 编程工具",
         "ob.cliTitle": "或直接运行 CLI（零污染演示 + 初始化）",
         "ob.rec": "推荐",
         "ob.copy": "复制",
         "ob.copied": "✓ 已复制",
+        "close.h2": "让 AI 自主推进研发，让人始终掌握决策权。",
+        "close.sub": "AI 可以换，工程体系一直在。 · Your agents change. Your workflow stays.",
+        "close.docs": "阅读完整 CLI 契约",
         "footer.docs": "CLI 文档",
       },
       en: {
-        "nav.compare": "Why",
+        "nav.meanwhile": "Meanwhile",
+        "nav.capabilities": "5 Capabilities",
         "nav.workbench": "Interactive Demo",
         "nav.onboarding": "5-Min Setup",
-        "hero.badge": "Local-First Engineering Workflow System for AI Coding",
+        "hero.pill": "A Local-First Engineering Workflow System for AI Coding",
         "hero.h1": "Your agents change.<br/>Your workflow stays.",
-        "hero.sub": "Keep your engineering context, continuity, and standards across any agent.",
-        "hero.lead": "A lightweight, local-first, agent-agnostic engineering workflow system — uniting project context, stateful task handoffs, reusable skills, verifiable gates, and feedback-driven retro in one repository you own.",
-        "hero.ctaPlay": "Try Interactive Demo",
+        "hero.s1": "Switch any AI tool. <span class=\"accent-green\">Keep your engineering system.</span>",
+        "hero.s2": "Let AI drive the workflow. Keep humans in control of every decision.",
+        "hero.lead": "A lightweight, agent-agnostic local workflow repository. Persist your project context, task continuity, execution skills, verification standards, and retro locally — so any coding agent can pick up the work while you stay in charge of key decisions.",
+        "hero.ctaPlay": "Watch the 'Meanwhile' Demo",
         "hero.ctaStart": "Set Up in 5 Minutes",
         "hero.meta1": "Python 3.10+ stdlib · Git",
-        "hero.meta2": "< 60 Always-Loaded Lines · Agent-agnostic",
-        "hero.meta3": "MIT License · Local-first",
-        "pipe.header": "work/shop · Live Delivery Pipeline",
-        "pipe.n0": "Request: Cross-repo order export",
-        "pipe.s0": "wf-grill · Auto-loads work/shop rules & repos",
-        "pipe.n1a": "Backend Worktree",
-        "pipe.n1b": "Admin Web Worktree",
-        "pipe.n2": "Independent Code Review (SHA-bound)",
-        "pipe.s2": "wf-code-review · Independent review bound to exact SHAs",
-        "pipe.n3": "Verifiable Test Gate (./wf gate run)",
-        "pipe.s3": "Clean tree + required phases executed with passed > 0",
-        "pipe.n5": "Exact-SHA Push & Task Completion",
-        "pipe.s5": "./wf gate push + ./wf task complete",
-        "cmp.eyebrow": "ACT 02 · FIVE CAPABILITIES",
-        "cmp.title": "If you switch AI tools today, what stays yours?",
-        "cmp.desc": "When rules and progress live only inside chat threads, every tool switch resets your workflow to zero. Home Repo persists your context, state, execution methods, verification evidence, and retro locally — making key engineering steps repeatable and verifiable.",
-        "cmp.hint": "Side-by-side live run: Cross-repo Order Export with 1 intentional integration test failure",
-        "cmp.replay": "Replay Comparison",
-        "cmp.leftTitle": "Chat & Prompt-Only Workflow",
-        "cmp.rightTitle": "With Code Home Repo (Verifiable Workflow & Gate)",
-        "wb.eyebrow": "ACT 03 · INTERACTIVE DEMO",
-        "wb.title": "Step through a real engineering workflow",
-        "wb.desc": "Zero installation required. Switch between 3 real scenarios, click through steps or hit Auto Play to see multi-repo context, worktree isolation, gate blocking, and workflow retro in action.",
+        "hero.meta2": "Agent-agnostic · Tool-neutral",
+        "hero.meta3": "< 60 Rule Lines · MIT License",
+        "mw.eyebrow": "MEANWHILE · TWO PARALLEL WORLDS",
+        "mw.title": "Two worlds. Connected only when decisions matter.",
+        "mw.desc": "You don't have to babysit every step. Once goals, rules, and verification criteria are set, AI moves engineering forward in the background — even across tool switches and self-healed test failures. The orange bridge lights up only when human judgment is needed.",
+        "mw.humanTag": "Human World",
+        "mw.aiTag": "AI Workspace",
+        "mw.play": "▶ Auto Play",
+        "mw.pause": "⏸ Pause",
+        "mw.legHuman": "Orange nodes: Human decisions, authorization & sign-off",
+        "mw.legAi": "Green nodes: Autonomous AI engineering execution",
+        "mw.legTip": "Watch 09:40 (seamless agent switch) & 10:00 (coffee break vs. red-to-green self-fix)",
+        "cap.eyebrow": "FIVE CAPABILITIES",
+        "cap.title": "Engineering assets that belong to you, not any vendor.",
+        "cap.desc": "Valuable with a single repo and a single agent; even stronger across multi-repo products and multi-agent handoffs. Turn tacit engineering know-how into executable local capabilities.",
+        "cap.c1t": "Context",
+        "cap.c1d": "Organize repos into isolated Works with explicit active/reference boundaries and project-specific rules.md — zero copy-paste onboarding.",
+        "cap.c2t": "Continuity",
+        "cap.c2d": "Ideas, Issues, Plans, and Tasks live in local Markdown + SQLite outside chat history. Switch sessions or agents and resume in one command.",
+        "cap.c3t": "Execution",
+        "cap.c3d": "Under 60 always-loaded rule lines, 16 on-demand Skills, and standardized ./wf CLI commands for isolated worktrees and local environments.",
+        "cap.c4t": "Verification",
+        "cap.c4d": "Risk-based levels (light/standard), SHA-bound independent review, clean-tree test gates, exact-SHA push, and versioned Case/Verify replay.",
+        "cap.c5t": "Evolution",
+        "cap.c5d": "Silent feedback, local sanitized telemetry (./wf retro stats), and human-approved wf-retro cycles that turn recurring friction into scripts and playbooks.",
+        "wb.eyebrow": "INTERACTIVE WORKBENCH",
+        "wb.title": "Step through a real delivery loop",
+        "wb.desc": "No install required. Switch between 3 real scenarios to see context loading, isolated worktrees, agent handoffs, gate blocking, and workflow retro.",
         "wb.keyhint": "Use ← / → keys to step",
-        "wb.sbWork": "WORK (SPACE)",
-        "wb.sbTrees": "WORKTREES",
-        "wb.sbTask": "TASK STATE",
         "wb.prev": "Prev",
         "wb.next": "Next",
         "wb.play": "Auto Play",
         "wb.pause": "Pause",
-        "ob.eyebrow": "ACT 04 · 5-MINUTE ONBOARDING",
+        "ob.eyebrow": "5-MINUTE SETUP",
         "ob.title": "Pick your setup. Let your AI onboard you.",
-        "ob.desc": "No CLI flags to memorize. Clone the repo, open your favorite AI coding tool at the root directory, and paste the generated kickoff prompt — wf-onboarding handles discovery, permissions, and verification.",
+        "ob.desc": "No CLI flags to memorize. Clone the repo, open your favorite AI coding tool at the root, and paste the kickoff prompt below — wf-onboarding handles discovery, permissions, and verification.",
         "ob.workLabel": "Name your Workspace (Work):",
-        "ob.workExplain": "A Work is an isolated workspace (named after your company, product domain, or side project) that coordinates multiple collaborating repositories together.",
+        "ob.workExplain": "A Work is an isolated workspace named after your company, product domain, or side project, managing one or more collaborating repos together.",
         "ob.promptTitle": "Paste into your AI coding tool",
         "ob.cliTitle": "Or run the CLI directly (sandbox demo + init)",
         "ob.rec": "Recommended",
         "ob.copy": "Copy",
         "ob.copied": "✓ Copied",
+        "close.h2": "Let AI drive the workflow. Keep humans in control of every decision.",
+        "close.sub": "Your agents change. Your workflow stays.",
+        "close.docs": "Read Full CLI Contract",
         "footer.docs": "CLI Docs",
       },
     };
 
-    const COMPARE_PILLS = {
+    /* Act 2: Meanwhile Timeline (8 authentic beats) */
+    const MEANWHILE_BEATS = {
       zh: [
-        { bad: "Context · 每次重复粘贴背景", good: "Work · Repo · Rules 统一沉淀" },
-        { bad: "Continuity · 换会话/工具断片", good: "Task · Plan · Issue 独立于会话" },
-        { bad: "Execution · 每次靠 Agent 自由发挥", good: "Skills · CLI · Worktree · Env" },
-        { bad: "Verification · 缺标准且难回测", good: "Gate · Review · Case · Verify" },
-        { bad: "Evolution · 踩坑留不下、越改越重", good: "Feedback · Retro · 验证剧本沉淀" },
+        {
+          time: "09:00", decision: true,
+          hTitle: "提出需求，明确授权边界",
+          hDesc: "“帮我实现跨仓订单 CSV 导出，先读真实源码再对齐方案。”",
+          hMood: "决策点 · 发起目标",
+          bridge: "橙色连线接通 · 目标与授权确认",
+          aTitle: "自动加载 work/shop 多仓上下文与规则",
+          aDesc: "读取 backend / admin 权限清单与 rules.md，无需人肉粘贴背景，沿决策树澄清边界。",
+          aCmd: "$ ./wf --work shop work show  # 4 repos + rules.md loaded",
+          aStatus: "CONTEXT READY", aCls: "",
+        },
+        {
+          time: "09:05", decision: true,
+          hTitle: "查看方案，敲定设计取舍",
+          hDesc: "确认导出采用异步流式 + 门店时区对齐，批准后回到自己的其他工作。",
+          hMood: "决策点 · 方案确认",
+          bridge: "橙色连线接通 · Plan 冻结确认",
+          aTitle: "冻结 Plan v1，创建跨仓交付任务",
+          aDesc: "记录决策依据与固定版本验收用例，自动定级为 standard 交付任务。",
+          aCmd: "$ ./wf plan confirm PLAN-01 --rev 1 && ./wf task create --repo backend --repo admin ...",
+          aStatus: "PLAN CONFIRMED", aCls: "",
+        },
+        {
+          time: "09:15", decision: false,
+          hTitle: "专心构思下一个产品模块",
+          hDesc: "完全不被打扰，专注在真正需要人类创造力的产品设计上。",
+          hMood: "专注创作中",
+          bridge: "两个世界并行 · 互不打扰",
+          aTitle: "建立独立 Worktree，双仓并行开发",
+          aDesc: "基于最新 origin/main 为 backend 和 admin 各自隔离工作树，按提供方→消费方推进编码。",
+          aCmd: "$ ./wf worktree add backend feat/order-export && ./wf worktree add admin feat/order-export",
+          aStatus: "DEVELOPING", aCls: "",
+        },
+        {
+          time: "09:40", decision: false,
+          hTitle: "继续自己的日常工作",
+          hDesc: "甚至不需要知道后台切换了 AI 工具，零解释、零重复粘贴。",
+          hMood: "零打扰",
+          bridge: "AI 工具切换 · 工程体系无缝延续",
+          aTitle: "切换全新 Agent（Agent A → Agent B）无缝接续",
+          aDesc: "新 Agent 一条命令取回全部阶段、决策、已提交版本与剩余缺口，直接接着写完联调。",
+          aCmd: "$ ./wf task context TASK-01  # Agent B resumed with full state & rules",
+          aStatus: "AGENT SWAPPED", aCls: "swap",
+        },
+        {
+          time: "10:00", decision: false,
+          hTitle: "起身去接一杯热咖啡 ☕",
+          hDesc: "咖啡缓缓流入杯子，节奏从容——完全没有弹窗或报错消息打断。",
+          hMood: "悠闲接咖啡中",
+          bridge: "门禁在后台拦截 · AI 自主定位中",
+          aTitle: "联调与门禁报红：导出 CSV 漏了门店时区",
+          aDesc: "测试门禁返回 exit 4 阻止推送，AI 按日志与同一固定版本用例迅速定位时区字段缺失。",
+          aCmd: "$ ./wf gate run backend /wt/backend/feat-order-export  # exit 4: 1 test failed (push blocked)",
+          aStatus: "GATE BLOCKED ✕", aCls: "alert",
+        },
+        {
+          time: "10:15", decision: false,
+          hTitle: "咖啡接满，顺便和同事聊了聊新想法",
+          hDesc: "回到工位时，后台那场风波已经彻底平息。",
+          hMood: "从容讨论中",
+          bridge: "AI 自主修复并复测通过",
+          aTitle: "自主修复门店时区，同一用例复测 3/3 全绿",
+          aDesc: "补传门店时区并提交新 SHA，重跑双仓门禁全绿、同一固定版本用例复测 3 笔订单全部对齐。",
+          aCmd: "$ ./wf gate run backend /wt/backend/feat-order-export  # unit=42, it=18 PASSED ✓",
+          aStatus: "RE-VERIFIED ✓", aCls: "",
+        },
+        {
+          time: "10:30", decision: false,
+          hTitle: "继续手头工作",
+          hDesc: "不听 AI 口头说“改好了”，等完整的审查与验收证据整理好再看。",
+          hMood: "等待交付包",
+          bridge: "独立审查与证据整理中",
+          aTitle: "独立代码审查通过，整理脱敏交付证据",
+          aDesc: "独立子 Agent 审查双仓 diff 并绑定精确 SHA 与基线，脱敏验收摘要落盘就绪。",
+          aCmd: "$ ./wf task advance TASK-01 --review pass --tree backend=... --tree admin=...",
+          aStatus: "REVIEW PASSED ✓", aCls: "",
+        },
+        {
+          time: "10:45", decision: true,
+          hTitle: "收到结构化交付包，核验后确认签收",
+          hDesc: "一眼核对：精确 SHA 门禁全绿 + 独立审查通过 + 复测 3/3 摘要，拍板同意推送合并。",
+          hMood: "决策点 · 最终签收",
+          bridge: "橙色连线接通 · 人类最终拍板",
+          aTitle: "等待授权后精确推送已测 SHA 并收尾",
+          aDesc: "获准后执行 ./wf gate push 精确推送已验证版本，关单并清理临时工作树。",
+          aCmd: "$ ./wf gate push backend ... && ./wf task complete TASK-01 --rev 5",
+          aStatus: "AWAITING SIGN-OFF", aCls: "wait",
+        },
       ],
       en: [
-        { bad: "Context · Copy-pasting every chat", good: "Work · Repo · Rules persisted" },
-        { bad: "Continuity · Lost on tool switch", good: "Task · Plan · Issue stateful" },
-        { bad: "Execution · Ad-hoc agent habits", good: "Skills · CLI · Worktree · Env" },
-        { bad: "Verification · Unverifiable diffs", good: "Gate · Review · Case · Verify" },
-        { bad: "Evolution · Repeating failures", good: "Feedback · Retro · Playbooks" },
+        {
+          time: "09:00", decision: true,
+          hTitle: "Set the goal and clear boundaries",
+          hDesc: "\"Implement cross-repo CSV order export. Read real source first, then align on the plan.\"",
+          hMood: "Decision · Kickoff",
+          bridge: "Orange bridge · Goal & permissions set",
+          aTitle: "Auto-load work/shop context & rules",
+          aDesc: "Reads backend/admin manifest and rules.md — zero copy-pasting — and clarifies edge cases.",
+          aCmd: "$ ./wf --work shop work show  # 4 repos + rules.md loaded",
+          aStatus: "CONTEXT READY", aCls: "",
+        },
+        {
+          time: "09:05", decision: true,
+          hTitle: "Review plan and lock design choices",
+          hDesc: "Approves async streaming + store timezone alignment, then moves on to other work.",
+          hMood: "Decision · Plan Locked",
+          bridge: "Orange bridge · Plan v1 confirmed",
+          aTitle: "Freeze Plan v1 and open cross-repo Task",
+          aDesc: "Records decisions and pinned verification cases; auto-classifies as standard delivery.",
+          aCmd: "$ ./wf plan confirm PLAN-01 --rev 1 && ./wf task create --repo backend --repo admin ...",
+          aStatus: "PLAN CONFIRMED", aCls: "",
+        },
+        {
+          time: "09:15", decision: false,
+          hTitle: "Focus on designing the next feature",
+          hDesc: "Completely uninterrupted — staying in deep work where human judgment matters.",
+          hMood: "Deep Work",
+          bridge: "Parallel execution · Zero interruption",
+          aTitle: "Create isolated Worktrees, build in parallel",
+          aDesc: "Spins up clean worktrees for backend and admin from origin/main and implements changes.",
+          aCmd: "$ ./wf worktree add backend feat/order-export && ./wf worktree add admin feat/order-export",
+          aStatus: "DEVELOPING", aCls: "",
+        },
+        {
+          time: "09:40", decision: false,
+          hTitle: "Keep working uninterrupted",
+          hDesc: "Doesn't even notice the agent switched in the background — zero re-explaining.",
+          hMood: "Uninterrupted",
+          bridge: "Agent switched · Workflow continues seamlessly",
+          aTitle: "New agent (Agent A → Agent B) resumes cleanly",
+          aDesc: "Pulls stage, decisions, bound SHAs, and remaining gaps via one task context call.",
+          aCmd: "$ ./wf task context TASK-01  # Agent B resumed with full state & rules",
+          aStatus: "AGENT SWAPPED", aCls: "swap",
+        },
+        {
+          time: "10:00", decision: false,
+          hTitle: "Step away to pour a cup of coffee ☕",
+          hDesc: "Coffee fills the cup calmly. No noisy alerts, no babysitting required.",
+          hMood: "Coffee Break",
+          bridge: "Gate blocks bad commit · AI self-diagnoses",
+          aTitle: "Gate fails: missing store timezone in CSV export",
+          aDesc: "Gate returns exit 4 and blocks push. AI traces root cause via logs and pinned Case.",
+          aCmd: "$ ./wf gate run backend /wt/backend/feat-order-export  # exit 4: 1 test failed (push blocked)",
+          aStatus: "GATE BLOCKED ✕", aCls: "alert",
+        },
+        {
+          time: "10:15", decision: false,
+          hTitle: "Chat with a teammate about a new idea",
+          hDesc: "By the time the mug is full, the regression is already fixed and re-verified.",
+          hMood: "Relaxed",
+          bridge: "Self-fixed & re-verified green",
+          aTitle: "Fixed timezone, re-tested 3/3 orders matched",
+          aDesc: "Commits clean fix SHA, passes full unit & integration gate, and matches 3/3 Case rows.",
+          aCmd: "$ ./wf gate run backend /wt/backend/feat-order-export  # unit=42, it=18 PASSED ✓",
+          aStatus: "RE-VERIFIED ✓", aCls: "",
+        },
+        {
+          time: "10:30", decision: false,
+          hTitle: "Continue focused work",
+          hDesc: "Never trusts vague 'looks good' claims — waits for the structured proof bundle.",
+          hMood: "Focused",
+          bridge: "Independent review & evidence bundle",
+          aTitle: "Independent review passed & evidence prepared",
+          aDesc: "Reviews both repo diffs bound to exact SHAs and baselines; saves sanitized summary.",
+          aCmd: "$ ./wf task advance TASK-01 --review pass --tree backend=... --tree admin=...",
+          aStatus: "REVIEW PASSED ✓", aCls: "",
+        },
+        {
+          time: "10:45", decision: true,
+          hTitle: "Inspect evidence bundle and sign off",
+          hDesc: "Checks exact-SHA gate pass, independent review, and 3/3 verify summary, then approves.",
+          hMood: "Decision · Sign-off",
+          bridge: "Orange bridge · Human holds final call",
+          aTitle: "Push exact verified SHA on approval & close",
+          aDesc: "Runs ./wf gate push with verified SHA, closes Task, and cleans up worktrees.",
+          aCmd: "$ ./wf gate push backend ... && ./wf task complete TASK-01 --rev 5",
+          aStatus: "AWAITING SIGN-OFF", aCls: "wait",
+        },
       ],
     };
 
-    const COMPARE_SCRIPT = {
-      zh: {
-        left: [
-          { cls: "t-dim", text: "> 用户：帮我实现订单导出，前后端一起改" },
-          { cls: "t-cmd", text: "AI: 我先修改 backend/ExportController.java..." },
-          { cls: "t-dim", text: "AI: 顺手在当前分支继续改 admin/export.tsx" },
-          { cls: "t-warn", text: "⚠ 跳过集成测试（本地 Docker 没起，只跑了 1 个单测）" },
-          { cls: "t-dim", text: "$ git push origin main --no-verify" },
-          { cls: "t-cmd", text: "AI: 全部修改完成，代码质量很好，可以上线！" },
-          { cls: "t-err", text: "✗ 生产回归：CSV 编码字段与后端枚举不一致，导出接口 500" },
-        ],
-        right: [
-          { cls: "t-cmd", text: "$ ./wf task context --work shop" },
-          { cls: "t-dim", text: "✓ 已加载 work/shop 规则 + backend/admin 契约，风险分级：standard" },
-          { cls: "t-cmd", text: "$ ./wf worktree add backend feat/order-export --task TASK-01" },
-          { cls: "t-cmd", text: "$ ./wf gate run backend /wt/backend/feat-order-export" },
-          { cls: "t-err", text: "✗ GATE BLOCKED (exit 4): OrderExportIT#utf8Header failed — 禁止推送" },
-          { cls: "t-info", text: "→ Agent 修复字段映射，重跑 gate 全绿 (unit=42, it=18) + 独立盲审 PASS" },
-          { cls: "t-ok", text: "✓ ./wf gate push backend ... → 精确推送已测 SHA 9c4e1a2，零回归" },
-        ],
-      },
-      en: {
-        left: [
-          { cls: "t-dim", text: "> User: Implement cross-repo order export" },
-          { cls: "t-cmd", text: "AI: Editing backend/ExportController.java directly..." },
-          { cls: "t-dim", text: "AI: Also modifying admin/export.tsx on the same dirty branch" },
-          { cls: "t-warn", text: "⚠ Skipped integration tests (Docker not running; ran 1 unit test)" },
-          { cls: "t-dim", text: "$ git push origin main --no-verify" },
-          { cls: "t-cmd", text: "AI: All done! Everything looks clean and ready to ship." },
-          { cls: "t-err", text: "✗ Prod incident: CSV enum mismatch caused 500 on export endpoint" },
-        ],
-        right: [
-          { cls: "t-cmd", text: "$ ./wf task context --work shop" },
-          { cls: "t-dim", text: "✓ Loaded work/shop rules + backend/admin contracts (level=standard)" },
-          { cls: "t-cmd", text: "$ ./wf worktree add backend feat/order-export --task TASK-01" },
-          { cls: "t-cmd", text: "$ ./wf gate run backend /wt/backend/feat-order-export" },
-          { cls: "t-err", text: "✗ GATE BLOCKED (exit 4): OrderExportIT#utf8Header failed — push blocked" },
-          { cls: "t-info", text: "→ Fixed mapping, re-ran gate (unit=42, it=18) + blind review PASS" },
-          { cls: "t-ok", text: "✓ ./wf gate push backend ... → Pushed verified SHA 9c4e1a2 cleanly" },
-        ],
-      },
+    const ROLES = {
+      zh: [
+        { k: "Rules", v: "定义行为边界与项目规范" },
+        { k: "Skills", v: "指导 Agent 按验证过的方法执行" },
+        { k: "CLI", v: "标准化操作与确定性检查" },
+        { k: "Records", v: "保存独立于会话的状态与证据" },
+        { k: "Human", v: "掌握目标决策、授权与最终签收", human: true },
+      ],
+      en: [
+        { k: "Rules", v: "Define boundaries & repo conventions" },
+        { k: "Skills", v: "Guide agents with proven methods" },
+        { k: "CLI", v: "Standardized ops & deterministic checks" },
+        { k: "Records", v: "Session-independent state & proofs" },
+        { k: "Human", v: "Owns decisions, approvals & sign-off", human: true },
+      ],
     };
 
     const SCENARIOS = {
@@ -883,60 +1244,52 @@
           steps: [
             {
               short: "加载 Work 上下文",
-              repos: ["backend", "admin"],
-              trees: [],
+              repos: ["backend", "admin"], trees: [],
               task: { id: "TASK-01", stage: "planning", level: "standard" },
-              agent: "已自动读取 <strong>work/shop</strong> 的多仓清单与项目规则，识别为跨仓交付（<code>backend</code> + <code>admin</code>），自动定级为 <code>standard</code> 并先核对真实接口契约。",
+              agent: "自动读取 <strong>work/shop</strong> 多仓清单与 <code>rules.md</code>，识别为跨仓交付（<code>backend</code> + <code>admin</code>），定级为 <code>standard</code>。",
               term: "$ ./wf --work shop work show\n{\"ok\":true,\"work\":\"shop\",\"result\":{\"repos\":[\"backend\",\"admin\",\"web\"],\"work_rules\":{\"path\":\"work/shop/config/rules.md\"}}}",
             },
             {
               short: "创建隔离 Worktree",
-              repos: ["backend", "admin"],
-              trees: ["backend/feat-order-export", "admin/feat-order-export"],
+              repos: ["backend", "admin"], trees: ["backend/feat-order-export", "admin/feat-order-export"],
               task: { id: "TASK-01", stage: "implementing", level: "standard" },
-              agent: "已分别为 <code>backend</code> 与 <code>admin</code> 基于最新 <code>origin/main</code> 建立独立工作树，主目录与其他进行中的任务完全隔离。",
-              term: "$ ./wf worktree add backend feat/order-export --task TASK-01\n$ ./wf worktree add admin feat/order-export --task TASK-01\n{\"ok\":true,\"result\":{\"trees\":[\"/wt/backend/feat-order-export\",\"/wt/admin/feat-order-export\"]}}",
+              agent: "为 <code>backend</code> 与 <code>admin</code> 基于最新 <code>origin/main</code> 分别创建独立工作树，主分支与其他任务完全隔离。",
+              term: "$ ./wf worktree add backend feat/order-export --task TASK-01\n$ ./wf worktree add admin feat/order-export --task TASK-01",
             },
             {
-              short: "并行实现 + 定向自测",
-              repos: ["backend", "admin"],
-              trees: ["backend/feat-order-export", "admin/feat-order-export"],
-              task: { id: "TASK-01", stage: "implementing", level: "standard" },
-              agent: "按「提供方 → 消费方」顺序完成后端导出接口与管理后台导出按钮开发，并在各自工作树内提交改动。",
-              term: "$ ./wf env test backend /wt/backend/feat-order-export --module orders --unit-only\n{\"ok\":true,\"result\":{\"passed\":{\"unit\":14}}}",
-            },
-            {
-              short: "独立无上下文盲审",
-              repos: ["backend", "admin"],
-              trees: ["backend/feat-order-export", "admin/feat-order-export"],
-              task: { id: "TASK-01", stage: "verifying", level: "standard" },
-              agent: "已拉起全新零上下文子 Agent 盲审双仓 diff，核对需求覆盖、边界安全与调用链后通过，并绑定精确 commit SHA 与基线。",
-              term: "$ ./wf task advance TASK-01 --review pass --tree backend=/wt/backend/feat-order-export --tree admin=/wt/admin/feat-order-export --rev 2\n{\"ok\":true,\"result\":{\"code_review\":{\"verdict\":\"pass\",\"bound_shas\":{\"backend\":\"7f12b0c\",\"admin\":\"3a91e4d\"}}}}",
+              short: "换 Agent 无缝接力",
+              repos: ["backend", "admin"], trees: ["backend/feat-order-export", "admin/feat-order-export"],
+              task: { id: "TASK-01", stage: "implementing", level: "Agent B" },
+              agent: "中途切换到全新的 Agent B：仅凭一条 <code>./wf task context</code> 取回全部规则、决策与当前分支，无缝接着完成联调。",
+              term: "$ ./wf task context TASK-01\n{\"ok\":true,\"result\":{\"task\":{\"id\":\"TASK-01\",\"stage\":\"implementing\",\"repos\":[\"backend\",\"admin\"]}}}",
             },
             {
               short: "Gate 门禁拦截失败",
-              blocked: true,
-              repos: ["backend"],
-              trees: ["backend/feat-order-export", "admin/feat-order-export"],
-              task: { id: "TASK-01", stage: "verifying", level: "GATE BLOCKED", blocked: true },
-              agent: "<strong>门禁拦截生效：</strong>执行全量集成测试时捕获 <code>OrderExportIT#utf8Header</code> 失败，退出码 <code>4</code>。未生成有效门禁凭据，<code>./wf gate push</code> 拒绝推送。",
-              term: "$ ./wf gate run backend /wt/backend/feat-order-export --task TASK-01\n{\"ok\":false,\"error\":{\"code\":\"INCOMPLETE\",\"details\":{\"reason\":\"TEST_FAILED\",\"tests\":[\"OrderExportIT#utf8Header\"]}}}\n# exit code 4 — push blocked",
+              blocked: true, repos: ["backend"], trees: ["backend/feat-order-export", "admin/feat-order-export"],
+              task: { id: "TASK-01", stage: "verifying", level: "BLOCKED", blocked: true },
+              agent: "<strong>门禁拦截生效：</strong>测试捕获导出漏传门店时区，返回退出码 <code>4</code>，未签发有效门禁凭据，拒绝推送。",
+              term: "$ ./wf gate run backend /wt/backend/feat-order-export --task TASK-01\n{\"ok\":false,\"error\":{\"code\":\"INCOMPLETE\",\"details\":{\"reason\":\"TEST_FAILED\",\"tests\":[\"OrderExportIT#storeTimezone\"]}}}",
             },
             {
-              short: "修复重测 + 精确推送",
-              repos: ["backend", "admin"],
-              trees: ["backend/feat-order-export", "admin/feat-order-export"],
-              task: { id: "TASK-01", stage: "verifying", level: "standard" },
-              agent: "补齐 UTF-8 BOM 表头修复并提交新 SHA <code>9c4e1a2</code>，重跑双仓门禁全绿且无跳测，通过 <code>./wf gate push</code> 精确推送已验证版本。",
-              term: "$ ./wf gate run backend /wt/backend/feat-order-export --task TASK-01 --review pass\n{\"ok\":true,\"result\":{\"sha\":\"9c4e1a2\",\"passed\":{\"unit\":42,\"it\":18}}}\n$ ./wf gate push backend /wt/backend/feat-order-export --task TASK-01\n{\"ok\":true,\"result\":{\"pushed_sha\":\"9c4e1a2\"}}",
+              short: "自主修复 + 同用例复测",
+              repos: ["backend", "admin"], trees: ["backend/feat-order-export", "admin/feat-order-export"],
+              task: { id: "TASK-01", stage: "verifying", level: "3/3 PASS" },
+              agent: "补传门店时区并提交新 SHA <code>9c4e1a2</code>，重跑门禁全绿（unit=42, it=18），同一固定版本用例复测 3 笔订单全部对齐。",
+              term: "$ ./wf gate run backend /wt/backend/feat-order-export --task TASK-01\n{\"ok\":true,\"result\":{\"sha\":\"9c4e1a2\",\"passed\":{\"unit\":42,\"it\":18}}}",
             },
             {
-              short: "验收闭环完成",
-              repos: ["backend", "admin"],
-              trees: [],
+              short: "独立审查绑定 SHA",
+              repos: ["backend", "admin"], trees: ["backend/feat-order-export", "admin/feat-order-export"],
+              task: { id: "TASK-01", stage: "verifying", level: "reviewed" },
+              agent: "独立子 Agent 审查双仓 diff 并绑定精确提交 SHA 与比较基线，整理脱敏验收摘要交给人做最终决策。",
+              term: "$ ./wf task advance TASK-01 --review pass --tree backend=/wt/backend/feat-order-export --tree admin=/wt/admin/feat-order-export --rev 4",
+            },
+            {
+              short: "人签收 + 精确推送",
+              repos: ["backend", "admin"], trees: [],
               task: { id: "TASK-01", stage: "done", level: "verified" },
-              agent: "跨仓联合验收摘要已落盘，<code>./wf task check</code> 返回 <code>ready: true</code>，任务正式完成并按授权清理临时工作树。",
-              term: "$ ./wf task check TASK-01 && ./wf task complete TASK-01 --rev 5\n{\"ok\":true,\"result\":{\"id\":\"TASK-01\",\"status\":\"done\",\"ready\":true}}",
+              agent: "开发者核对证据后确认授权，执行 <code>./wf gate push</code> 精确推送已测 SHA 并闭环结案。",
+              term: "$ ./wf gate push backend ... && ./wf task complete TASK-01 --rev 5\n{\"ok\":true,\"result\":{\"id\":\"TASK-01\",\"status\":\"done\",\"ready\":true}}",
             },
           ],
         },
@@ -946,99 +1299,74 @@
           user: "线上反馈支付回调偶尔超时，先只读排查根因，不要动线上数据。",
           steps: [
             {
-              short: "只读定位与查重",
-              repos: ["backend"],
-              trees: [],
+              short: "按 Work 路由只读查因",
+              repos: ["backend"], trees: [],
               task: { id: "ISS-08", stage: "investigating", level: "readonly" },
-              agent: "进入 <code>wf-investigate</code> 全程只读模式：先检查历史 Issue 去重，再按 <code>work/shop/config/rules.md</code> 路由限定服务名与 15 分钟时间窗查日志。",
-              term: "$ ./wf issue list --repo backend --query 支付超时\n{\"ok\":true,\"result\":{\"items\":[]}}\n# Read-only log & SELECT query scoped to service:payment-api env:prod",
+              agent: "按 <code>work/shop/config/rules.md</code> 声明的工具路由只读查日志与数据库（仅 <code>SELECT</code> + <code>LIMIT</code>），先查重再定位根因。",
+              term: "$ ./wf issue list --repo backend --query 支付超时\n# Read-only log & SELECT query scoped to service:payment-api env:prod",
             },
             {
-              short: "建立最小复现",
-              repos: ["backend"],
-              trees: ["backend/fix-payment-timeout"],
+              short: "命中高风险自动定级",
+              repos: ["backend"], trees: ["backend/fix-payment-timeout"],
               task: { id: "TASK-09", stage: "implementing", level: "standard" },
-              agent: "定位根因为重入锁未释放导致连接池耗尽；命中 <code>payment/*</code> 关键交易路径，自动升为 <code>standard</code> 级交付任务，先在独立工作树写失败单测复现。",
+              agent: "定位锁未释放耗尽连接池；命中 <code>payment/*</code> 关键业务路径，自动升为 <code>standard</code>，先在隔离工作树写失败单测复现。",
               term: "$ ./wf task create --repo backend --title \"修复支付回调锁泄漏\" --branch fix/payment-timeout\n{\"ok\":true,\"result\":{\"id\":\"TASK-09\",\"level\":\"standard\",\"risks\":[\"critical_business\"]}}",
             },
             {
-              short: "修复并过盲审",
-              repos: ["backend"],
-              trees: ["backend/fix-payment-timeout"],
+              short: "修复 + 门禁与独立审查",
+              repos: ["backend"], trees: ["backend/fix-payment-timeout"],
               task: { id: "TASK-09", stage: "verifying", level: "standard" },
-              agent: "用 <code>try/finally</code> 保证锁释放，复现单测转绿；独立子 Agent 盲审并发边界与事务回滚路径无阻断。",
-              term: "$ ./wf task advance TASK-09 --review pass --tree /wt/backend/fix-payment-timeout --rev 2\n{\"ok\":true,\"result\":{\"code_review\":{\"verdict\":\"pass\"}}}",
+              agent: "用 <code>try/finally</code> 修复锁泄漏，通过全量单测/集测门禁与独立审查，获准后推送合并。",
+              term: "$ ./wf gate run backend /wt/backend/fix-payment-timeout --task TASK-09 --review pass\n{\"ok\":true,\"result\":{\"passed\":{\"unit\":61,\"it\":24}}}",
             },
             {
-              short: "门禁实跑 + 推送",
-              repos: ["backend"],
-              trees: ["backend/fix-payment-timeout"],
-              task: { id: "TASK-09", stage: "verifying", level: "standard" },
-              agent: "实跑完整单测与集成测试门禁，通过数 > 0 且无跳测，推送至远端触发 CI 验证。",
-              term: "$ ./wf gate run backend /wt/backend/fix-payment-timeout --task TASK-09\n{\"ok\":true,\"result\":{\"passed\":{\"unit\":61,\"it\":24}}}",
-            },
-            {
-              short: "绑定生产观察窗口",
-              repos: ["backend"],
-              trees: [],
+              short: "固定部署凭据进入观察",
+              repos: ["backend"], trees: [],
               task: { id: "TASK-09", stage: "observing", level: "prod-24h" },
-              agent: "合入部署后固定部署 SHA 与来源凭据，进入 24 小时生产观察；此时清理本地开发 worktree 不再导致门禁过期。",
-              term: "$ ./wf task advance TASK-09 --stage observing --env prod --deployed-at 2026-12-19T02:00:00Z --deploy-source PR#204 --rev 4\n{\"ok\":true,\"result\":{\"stage\":\"observing\",\"worktree_decoupled\":true}}",
+              agent: "固定生产部署时间与来源凭据进入 24h 观察期；此后清理本地开发工作树不再导致门禁过期。",
+              term: "$ ./wf task advance TASK-09 --stage observing --env prod --deployed-at 2026-12-19T02:00:00Z --deploy-source PR#204 --rev 4",
             },
             {
-              short: "观察达标结案",
-              repos: ["backend"],
-              trees: [],
+              short: "同口径对比 + 人工结案",
+              repos: ["backend"], trees: [],
               task: { id: "TASK-09", stage: "done", level: "verified" },
-              agent: "24h 超时率由 2.0% 降至 0.1%，脱敏验收摘要达标并人工签收，关联 Issue 与 Task 同步结案。",
+              agent: "24h 超时率由 2.0% 降至 0.1%，<code>./wf verify compare</code> 白纸黑字输出前后差值，经人工确认签收结案。",
               term: "$ ./wf verify compare VER-before VER-after\n{\"ok\":true,\"result\":{\"rates\":{\"CASE-pay@1\":{\"before\":0.02,\"after\":0.001,\"delta\":-0.019}}}}",
             },
           ],
         },
         {
           id: "retro",
-          label: "🧠 复盘自我进化（Retro）",
-          user: "复盘一下最近两周的开发过程，看看哪些地方老是卡住。",
+          label: "🧠 持续演进复盘（Retro）",
+          user: "复盘一下最近两周的开发过程，看看哪些经验可以沉淀下来。",
           steps: [
             {
-              short: "聚合脱敏遥测",
-              repos: ["backend", "admin"],
-              trees: [],
+              short: "读取本机脱敏遥测",
+              repos: ["backend", "admin"], trees: [],
               task: { id: "RETRO", stage: "analyzing", level: "eval" },
-              agent: "读取本机 <code>.local/retro/events.jsonl</code> 零 Token 脱敏执行信号，发现近 14 天 <code>gate run</code> 失败中 60% 来自本地迁移 SQL 变更后忘记重置测试库。",
+              agent: "汇总本机 <code>.local/retro/events.jsonl</code>：近 14 天门禁失败中 60% 来自 SQL 迁移改动后忘记重置本地测试库。",
               term: "$ ./wf retro stats --days 14\n{\"ok\":true,\"result\":{\"gate_runs\":{\"total\":15,\"pass_rate\":0.7333},\"top_gaps\":[{\"gap\":\"stale_db_schema\",\"count\":4}]}}",
             },
             {
               short: "汇总静默反馈与会话",
-              repos: ["backend", "admin"],
-              trees: [],
+              repos: ["backend", "admin"], trees: [],
               task: { id: "RETRO", stage: "analyzing", level: "eval" },
-              agent: "合并活跃反馈 <code>./wf feedback list --status open</code> 与 Stop hook 采集的待复盘会话，过滤偶发噪音，提取高频共性痛点。",
-              term: "$ ./wf feedback list --status open && ./wf retro pending\n{\"ok\":true,\"result\":{\"open_feedback\":2,\"pending_sessions\":6}}",
+              agent: "合并活跃 <code>./wf feedback list --status open</code> 与待复盘会话，过滤偶发噪音，提炼共性痛点。",
+              term: "$ ./wf feedback list --status open && ./wf retro pending",
             },
             {
-              short: "下沉方案等用户确认",
-              repos: ["backend"],
-              trees: [],
+              short: "给出减法与下沉提案",
+              repos: ["backend"], trees: [],
               task: { id: "RETRO", stage: "proposal", level: "approval" },
-              agent: "遵循「机械问题优先程序化」原则：建议在 <code>local/test.sh</code> 自动计算迁移文件 SHA256 并在变更时重建集成库，同时删除 Skill 里 3 行重复文字。<strong>未经确认绝不私自修改。</strong>",
-              term: "# Proposal awaiting user approval:\n# 1. [Script] Auto-detect migration hash in env/backend/local/test.sh\n# 2. [Trim] Remove 3 redundant lines in rules.md (keep < 90 lines budget)",
+              agent: "提议在测试脚本自动哈希检测 SQL 迁移变化并重置库，同时删除规则中 3 行重复文字。<strong>未经人确认绝不私自修改。</strong>",
+              term: "# Proposal awaiting human approval:\n# 1. [Script] Auto-hash SQL migrations in env/backend/local/test.sh\n# 2. [Trim] Remove 3 redundant lines from rules.md",
             },
             {
-              short: "落地脚本并回归验证",
-              repos: ["backend"],
-              trees: [],
-              task: { id: "RETRO", stage: "applying", level: "eval" },
-              agent: "获准后落地脚本优化，补 1 条自动化单测捕获反例，并跑通 <code>./scripts/check.sh</code> 确保全量回归与文档契约零漂移。",
-              term: "$ ./scripts/check.sh\nRan 160 tests across 14 files in 41.52s\nOK",
-            },
-            {
-              short: "归档反馈完成进化",
-              repos: ["backend", "admin"],
-              trees: [],
+              short: "获准落地并全量回归",
+              repos: ["backend"], trees: [],
               task: { id: "RETRO", stage: "done", level: "evolved" },
-              agent: "归档本轮反馈并标记会话已复盘；下一轮 <code>./wf retro stats</code> 将自动追踪该卡点是否真正归零。",
-              term: "$ ./wf feedback archive FB-04 --rev 1 --reason \"已下沉至 test.sh 自动哈希检测\"\n$ ./wf retro reviewed <tokens...>\n已复盘 6 个会话。",
+              agent: "获准后落地脚本优化、补自动化回归单测并跑通 <code>./scripts/check.sh</code>，新经验正式成为可继承的工程能力。",
+              term: "$ ./scripts/check.sh\nRan 160 tests across 14 files in 44.1s\nOK",
             },
           ],
         },
@@ -1051,60 +1379,52 @@
           steps: [
             {
               short: "Load Work Context",
-              repos: ["backend", "admin"],
-              trees: [],
+              repos: ["backend", "admin"], trees: [],
               task: { id: "TASK-01", stage: "planning", level: "standard" },
-              agent: "Auto-loaded <strong>work/shop</strong> repos & rules. Detected cross-repo scope (<code>backend</code> + <code>admin</code>) and promoted delivery level to <code>standard</code>.",
+              agent: "Auto-loaded <strong>work/shop</strong> manifest and <code>rules.md</code>. Detected cross-repo delivery and classified as <code>standard</code>.",
               term: "$ ./wf --work shop work show\n{\"ok\":true,\"work\":\"shop\",\"result\":{\"repos\":[\"backend\",\"admin\",\"web\"],\"work_rules\":{\"path\":\"work/shop/config/rules.md\"}}}",
             },
             {
               short: "Create Isolated Worktrees",
-              repos: ["backend", "admin"],
-              trees: ["backend/feat-order-export", "admin/feat-order-export"],
+              repos: ["backend", "admin"], trees: ["backend/feat-order-export", "admin/feat-order-export"],
               task: { id: "TASK-01", stage: "implementing", level: "standard" },
-              agent: "Created dedicated Git worktrees for <code>backend</code> and <code>admin</code> from latest <code>origin/main</code>, keeping parallel work completely isolated.",
-              term: "$ ./wf worktree add backend feat/order-export --task TASK-01\n$ ./wf worktree add admin feat/order-export --task TASK-01\n{\"ok\":true,\"result\":{\"trees\":[\"/wt/backend/feat-order-export\",\"/wt/admin/feat-order-export\"]}}",
+              agent: "Created dedicated Git worktrees for <code>backend</code> and <code>admin</code> from <code>origin/main</code>, keeping parallel tasks isolated.",
+              term: "$ ./wf worktree add backend feat/order-export --task TASK-01\n$ ./wf worktree add admin feat/order-export --task TASK-01",
             },
             {
-              short: "Implement & Targeted Tests",
-              repos: ["backend", "admin"],
-              trees: ["backend/feat-order-export", "admin/feat-order-export"],
-              task: { id: "TASK-01", stage: "implementing", level: "standard" },
-              agent: "Implemented provider API first, then consumer UI button, running fast targeted unit tests inside each worktree before committing.",
-              term: "$ ./wf env test backend /wt/backend/feat-order-export --module orders --unit-only\n{\"ok\":true,\"result\":{\"passed\":{\"unit\":14}}}",
-            },
-            {
-              short: "Zero-Context Blind Review",
-              repos: ["backend", "admin"],
-              trees: ["backend/feat-order-export", "admin/feat-order-export"],
-              task: { id: "TASK-01", stage: "verifying", level: "standard" },
-              agent: "Spawned an independent zero-context subagent to blind-review both diffs against requirements, edge cases, and security — bound to exact SHAs.",
-              term: "$ ./wf task advance TASK-01 --review pass --tree backend=/wt/backend/feat-order-export --tree admin=/wt/admin/feat-order-export --rev 2\n{\"ok\":true,\"result\":{\"code_review\":{\"verdict\":\"pass\",\"bound_shas\":{\"backend\":\"7f12b0c\",\"admin\":\"3a91e4d\"}}}}",
+              short: "Seamless Agent Switch",
+              repos: ["backend", "admin"], trees: ["backend/feat-order-export", "admin/feat-order-export"],
+              task: { id: "TASK-01", stage: "implementing", level: "Agent B" },
+              agent: "Switched mid-flight to a brand-new Agent B: one <code>./wf task context</code> call loads full rules, decisions, and branches to continue seamlessly.",
+              term: "$ ./wf task context TASK-01\n{\"ok\":true,\"result\":{\"task\":{\"id\":\"TASK-01\",\"stage\":\"implementing\",\"repos\":[\"backend\",\"admin\"]}}}",
             },
             {
               short: "Gate Blocks Failing Test",
-              blocked: true,
-              repos: ["backend"],
-              trees: ["backend/feat-order-export", "admin/feat-order-export"],
-              task: { id: "TASK-01", stage: "verifying", level: "GATE BLOCKED", blocked: true },
-              agent: "<strong>Deterministic Gate triggered:</strong> Integration suite caught <code>OrderExportIT#utf8Header</code> failure (exit 4). No valid proof recorded — <code>./wf gate push</code> refuses to push.",
-              term: "$ ./wf gate run backend /wt/backend/feat-order-export --task TASK-01\n{\"ok\":false,\"error\":{\"code\":\"INCOMPLETE\",\"details\":{\"reason\":\"TEST_FAILED\",\"tests\":[\"OrderExportIT#utf8Header\"]}}}\n# exit code 4 — push blocked",
+              blocked: true, repos: ["backend"], trees: ["backend/feat-order-export", "admin/feat-order-export"],
+              task: { id: "TASK-01", stage: "verifying", level: "BLOCKED", blocked: true },
+              agent: "<strong>Gate blocked push:</strong> Integration suite caught missing store timezone in CSV export (exit 4). No valid proof issued.",
+              term: "$ ./wf gate run backend /wt/backend/feat-order-export --task TASK-01\n{\"ok\":false,\"error\":{\"code\":\"INCOMPLETE\",\"details\":{\"reason\":\"TEST_FAILED\",\"tests\":[\"OrderExportIT#storeTimezone\"]}}}",
             },
             {
-              short: "Fix, Re-Gate & Exact Push",
-              repos: ["backend", "admin"],
-              trees: ["backend/feat-order-export", "admin/feat-order-export"],
-              task: { id: "TASK-01", stage: "verifying", level: "standard" },
-              agent: "Fixed UTF-8 BOM header in new commit <code>9c4e1a2</code>, passed full unit+IT gate with zero skips, and pushed the exact verified SHA.",
-              term: "$ ./wf gate run backend /wt/backend/feat-order-export --task TASK-01 --review pass\n{\"ok\":true,\"result\":{\"sha\":\"9c4e1a2\",\"passed\":{\"unit\":42,\"it\":18}}}\n$ ./wf gate push backend /wt/backend/feat-order-export --task TASK-01\n{\"ok\":true,\"result\":{\"pushed_sha\":\"9c4e1a2\"}}",
+              short: "Self-Fix & Same-Case Retest",
+              repos: ["backend", "admin"], trees: ["backend/feat-order-export", "admin/feat-order-export"],
+              task: { id: "TASK-01", stage: "verifying", level: "3/3 PASS" },
+              agent: "Added store timezone in commit <code>9c4e1a2</code>, re-ran full gate green (unit=42, it=18), and matched 3/3 orders on the same pinned Case.",
+              term: "$ ./wf gate run backend /wt/backend/feat-order-export --task TASK-01\n{\"ok\":true,\"result\":{\"sha\":\"9c4e1a2\",\"passed\":{\"unit\":42,\"it\":18}}}",
             },
             {
-              short: "Verified Delivery Complete",
-              repos: ["backend", "admin"],
-              trees: [],
+              short: "SHA-Bound Review",
+              repos: ["backend", "admin"], trees: ["backend/feat-order-export", "admin/feat-order-export"],
+              task: { id: "TASK-01", stage: "verifying", level: "reviewed" },
+              agent: "Independent subagent reviewed both diffs bound to exact SHAs and baselines, preparing a sanitized evidence bundle for human review.",
+              term: "$ ./wf task advance TASK-01 --review pass --tree backend=/wt/backend/feat-order-export --tree admin=/wt/admin/feat-order-export --rev 4",
+            },
+            {
+              short: "Human Sign-Off & Push",
+              repos: ["backend", "admin"], trees: [],
               task: { id: "TASK-01", stage: "done", level: "verified" },
-              agent: "Cross-repo verification summary recorded, <code>./wf task check</code> returned <code>ready: true</code>, task closed and worktrees cleaned on approval.",
-              term: "$ ./wf task check TASK-01 && ./wf task complete TASK-01 --rev 5\n{\"ok\":true,\"result\":{\"id\":\"TASK-01\",\"status\":\"done\",\"ready\":true}}",
+              agent: "Developer inspects evidence and approves; <code>./wf gate push</code> pushes the exact verified SHA and closes the task.",
+              term: "$ ./wf gate push backend ... && ./wf task complete TASK-01 --rev 5\n{\"ok\":true,\"result\":{\"id\":\"TASK-01\",\"status\":\"done\",\"ready\":true}}",
             },
           ],
         },
@@ -1114,99 +1434,74 @@
           user: "Users report intermittent payment callback timeouts. Investigate read-only first without mutating prod.",
           steps: [
             {
-              short: "Read-Only Triage & Dedup",
-              repos: ["backend"],
-              trees: [],
+              short: "Read-Only Triage",
+              repos: ["backend"], trees: [],
               task: { id: "ISS-08", stage: "investigating", level: "readonly" },
-              agent: "Entered read-only <code>wf-investigate</code>: deduplicated existing issues, then queried scoped service logs within a 15-minute window.",
-              term: "$ ./wf issue list --repo backend --query timeout\n{\"ok\":true,\"result\":{\"items\":[]}}\n# Read-only log & SELECT query scoped to service:payment-api env:prod",
+              agent: "Follows <code>work/shop/config/rules.md</code> tool routing for read-only logs & <code>SELECT ... LIMIT</code> queries after deduplicating existing issues.",
+              term: "$ ./wf issue list --repo backend --query timeout\n# Read-only log & SELECT query scoped to service:payment-api env:prod",
             },
             {
-              short: "Minimal Reproduction",
-              repos: ["backend"],
-              trees: ["backend/fix-payment-timeout"],
+              short: "Risk-Driven Promotion",
+              repos: ["backend"], trees: ["backend/fix-payment-timeout"],
               task: { id: "TASK-09", stage: "implementing", level: "standard" },
-              agent: "Found unreleased re-entrant lock exhausting DB pool. Path matched <code>payment/*</code> risk rule → auto-promoted to <code>standard</code> with a failing repro test first.",
+              agent: "Matched <code>payment/*</code> critical risk path → promoted to <code>standard</code>, reproduced lock leak with a failing unit test first.",
               term: "$ ./wf task create --repo backend --title \"Fix payment callback lock leak\" --branch fix/payment-timeout\n{\"ok\":true,\"result\":{\"id\":\"TASK-09\",\"level\":\"standard\",\"risks\":[\"critical_business\"]}}",
             },
             {
-              short: "Fix & Blind Review",
-              repos: ["backend"],
-              trees: ["backend/fix-payment-timeout"],
+              short: "Fix, Gate & Review",
+              repos: ["backend"], trees: ["backend/fix-payment-timeout"],
               task: { id: "TASK-09", stage: "verifying", level: "standard" },
-              agent: "Guaranteed lock release via <code>try/finally</code>, turned repro test green, and passed zero-context blind review on concurrency safety.",
-              term: "$ ./wf task advance TASK-09 --review pass --tree /wt/backend/fix-payment-timeout --rev 2\n{\"ok\":true,\"result\":{\"code_review\":{\"verdict\":\"pass\"}}}",
+              agent: "Guaranteed lock release with <code>try/finally</code>, passed unit/IT gate and independent review, and pushed on approval.",
+              term: "$ ./wf gate run backend /wt/backend/fix-payment-timeout --task TASK-09 --review pass\n{\"ok\":true,\"result\":{\"passed\":{\"unit\":61,\"it\":24}}}",
             },
             {
-              short: "Full Gate & Push",
-              repos: ["backend"],
-              trees: ["backend/fix-payment-timeout"],
-              task: { id: "TASK-09", stage: "verifying", level: "standard" },
-              agent: "Executed full unit & integration gate with zero skipped tests and pushed exact verified SHA to trigger CI.",
-              term: "$ ./wf gate run backend /wt/backend/fix-payment-timeout --task TASK-09\n{\"ok\":true,\"result\":{\"passed\":{\"unit\":61,\"it\":24}}}",
-            },
-            {
-              short: "Pin Prod Observation Window",
-              repos: ["backend"],
-              trees: [],
+              short: "Pin Prod Deployment",
+              repos: ["backend"], trees: [],
               task: { id: "TASK-09", stage: "observing", level: "prod-24h" },
-              agent: "Pinned deployment timestamp & source proof after release. Local dev worktree can now be removed without invalidating the gate.",
-              term: "$ ./wf task advance TASK-09 --stage observing --env prod --deployed-at 2026-12-19T02:00:00Z --deploy-source PR#204 --rev 4\n{\"ok\":true,\"result\":{\"stage\":\"observing\",\"worktree_decoupled\":true}}",
+              agent: "Pinned deployment timestamp and source proof for 24h observation — local dev worktree can now be removed safely.",
+              term: "$ ./wf task advance TASK-09 --stage observing --env prod --deployed-at 2026-12-19T02:00:00Z --deploy-source PR#204 --rev 4",
             },
             {
-              short: "Observe & Close",
-              repos: ["backend"],
-              trees: [],
+              short: "Compare & Human Close",
+              repos: ["backend"], trees: [],
               task: { id: "TASK-09", stage: "done", level: "verified" },
-              agent: "24h timeout rate dropped from 2.0% to 0.1%. Sanitized verification approved and both Task and Issue closed cleanly.",
+              agent: "24h timeout rate dropped from 2.0% to 0.1%. <code>./wf verify compare</code> confirms improvement for human sign-off.",
               term: "$ ./wf verify compare VER-before VER-after\n{\"ok\":true,\"result\":{\"rates\":{\"CASE-pay@1\":{\"before\":0.02,\"after\":0.001,\"delta\":-0.019}}}}",
             },
           ],
         },
         {
           id: "retro",
-          label: "🧠 Self-Evolving Retro",
-          user: "Review the last 14 days of workflow signals and show where we keep getting stuck.",
+          label: "🧠 Feedback-Driven Retro",
+          user: "Review the last 14 days of workflow signals and see what engineering know-how we should capture.",
           steps: [
             {
-              short: "Aggregate Telemetry",
-              repos: ["backend", "admin"],
-              trees: [],
+              short: "Read Local Telemetry",
+              repos: ["backend", "admin"], trees: [],
               task: { id: "RETRO", stage: "analyzing", level: "eval" },
-              agent: "Read local zero-token sanitized events in <code>.local/retro/events.jsonl</code>: 60% of recent gate failures came from stale integration DB schemas after SQL migrations.",
+              agent: "Aggregated local <code>.local/retro/events.jsonl</code>: 60% of recent gate failures came from stale integration DB schemas after SQL migrations.",
               term: "$ ./wf retro stats --days 14\n{\"ok\":true,\"result\":{\"gate_runs\":{\"total\":15,\"pass_rate\":0.7333},\"top_gaps\":[{\"gap\":\"stale_db_schema\",\"count\":4}]}}",
             },
             {
-              short: "Collect Open Feedback",
-              repos: ["backend", "admin"],
-              trees: [],
+              short: "Merge Open Feedback",
+              repos: ["backend", "admin"], trees: [],
               task: { id: "RETRO", stage: "analyzing", level: "eval" },
-              agent: "Merged open silent feedback with Stop-hook session queue, filtering one-off noise to isolate recurring workflow friction.",
-              term: "$ ./wf feedback list --status open && ./wf retro pending\n{\"ok\":true,\"result\":{\"open_feedback\":2,\"pending_sessions\":6}}",
+              agent: "Combined open silent feedback with Stop-hook sessions to separate recurring workflow friction from one-off noise.",
+              term: "$ ./wf feedback list --status open && ./wf retro pending",
             },
             {
-              short: "Propose Script-First Fix",
-              repos: ["backend"],
-              trees: [],
+              short: "Propose Script & Trim",
+              repos: ["backend"], trees: [],
               task: { id: "RETRO", stage: "proposal", level: "approval" },
-              agent: "Following the trust pyramid: automate migration SHA256 reset inside <code>local/test.sh</code> and delete 3 redundant rule lines. <strong>Never mutates rules without approval.</strong>",
-              term: "# Proposal awaiting user approval:\n# 1. [Script] Auto-detect migration hash in env/backend/local/test.sh\n# 2. [Trim] Remove 3 redundant lines in rules.md (keep < 90 lines budget)",
+              agent: "Proposed auto-hashing SQL migrations in <code>local/test.sh</code> and trimming 3 redundant rule lines. <strong>Always waits for human approval.</strong>",
+              term: "# Proposal awaiting human approval:\n# 1. [Script] Auto-hash SQL migrations in env/backend/local/test.sh\n# 2. [Trim] Remove 3 redundant lines from rules.md",
             },
             {
-              short: "Apply & Run Eval Check",
-              repos: ["backend"],
-              trees: [],
-              task: { id: "RETRO", stage: "applying", level: "eval" },
-              agent: "Applied approved automation, added a regression unit test, and verified zero drift across all tests and docs with <code>./scripts/check.sh</code>.",
-              term: "$ ./scripts/check.sh\nRan 160 tests across 14 files in 41.52s\nOK",
-            },
-            {
-              short: "Archive & Track Recurrence",
-              repos: ["backend", "admin"],
-              trees: [],
+              short: "Apply & Run Regression",
+              repos: ["backend"], trees: [],
               task: { id: "RETRO", stage: "done", level: "evolved" },
-              agent: "Archived feedback and marked sessions reviewed. Future <code>./wf retro stats</code> runs verify whether the failure class actually drops to zero.",
-              term: "$ ./wf feedback archive FB-04 --rev 1 --reason \"Automated in test.sh via migration hash\"\n$ ./wf retro reviewed <tokens...>\nReviewed 6 sessions.",
+              agent: "Applied approved automation, added a regression test, and passed <code>./scripts/check.sh</code> — making the know-how permanently reusable.",
+              term: "$ ./scripts/check.sh\nRan 160 tests across 14 files in 44.1s\nOK",
             },
           ],
         },
@@ -1215,14 +1510,14 @@
 
     const TOPOLOGIES = {
       zh: [
-        { id: "single", tag: "1 Repo", title: "单仓库项目", desc: "个人项目、CLI 工具或单体全栈应用，一个 Work 管一个主力仓。", repos: ["--repo-path app=/path/to/your-app"] },
-        { id: "fullstack", tag: "2 Repos", title: "前后端分离", desc: "典型 API 后端 + Web 管理台/前端，同空间跨仓联调与盲审。", repos: ["--repo-path backend=/path/to/api", "--repo-path web=/path/to/web"] },
-        { id: "multi", tag: "3+ Repos", title: "多仓库产品域", desc: "后端 + 管理台 + 客户端 + 只读参考仓，区分 active 与 reference 边界。", repos: ["--repo-path backend=/path/to/api", "--repo-path admin=/path/to/admin", "--ref-path mobile=/path/to/mobile"] },
+        { id: "single", tag: "1 Repo", title: "单仓库项目", desc: "个人项目、CLI 或单体应用，一个 Work 管一个主力仓即可立享连续性与验证能力。", repos: ["--repo-path app=/path/to/your-app"] },
+        { id: "fullstack", tag: "2 Repos", title: "前后端分离", desc: "API 后端 + Web 前端同空间协同，共享规范、跨仓任务与联调验收。", repos: ["--repo-path backend=/path/to/api", "--repo-path web=/path/to/web"] },
+        { id: "multi", tag: "3+ Repos", title: "多仓库产品域", desc: "后端 + 管理台 + 客户端 + 只读参考仓，清晰区分 active 与 reference 边界。", repos: ["--repo-path backend=/path/to/api", "--repo-path admin=/path/to/admin", "--ref-path mobile=/path/to/mobile"] },
       ],
       en: [
-        { id: "single", tag: "1 Repo", title: "Single Repository", desc: "Solo app, CLI, or monolith — one Work managing one active repo.", repos: ["--repo-path app=/path/to/your-app"] },
-        { id: "fullstack", tag: "2 Repos", title: "Frontend + Backend", desc: "Classic API + Web client setup with cross-repo context and blind review.", repos: ["--repo-path backend=/path/to/api", "--repo-path web=/path/to/web"] },
-        { id: "multi", tag: "3+ Repos", title: "Multi-Repo Product", desc: "Backend + Admin + Mobile + read-only reference repos in one shared Work.", repos: ["--repo-path backend=/path/to/api", "--repo-path admin=/path/to/admin", "--ref-path mobile=/path/to/mobile"] },
+        { id: "single", tag: "1 Repo", title: "Single Repository", desc: "Solo app, CLI, or monolith — get stateful continuity and verifiable gates right away.", repos: ["--repo-path app=/path/to/your-app"] },
+        { id: "fullstack", tag: "2 Repos", title: "Frontend + Backend", desc: "API + Web client in one Work sharing rules, cross-repo tasks, and verification.", repos: ["--repo-path backend=/path/to/api", "--repo-path web=/path/to/web"] },
+        { id: "multi", tag: "3+ Repos", title: "Multi-Repo Product", desc: "Backend + Admin + Mobile + read-only reference repos with clear active/reference permissions.", repos: ["--repo-path backend=/path/to/api", "--repo-path admin=/path/to/admin", "--ref-path mobile=/path/to/mobile"] },
       ],
     };
 
@@ -1240,12 +1535,12 @@
     };
 
     let lang = "zh";
-    let topo = "fullstack";
+    let mwIdx = 4; // Start on the iconic 10:00 coffee vs gate-block moment or 0 when autoplaying
+    let mwTimer = null;
     let scenarioIdx = 0;
     let stepIdx = 0;
     let wbTimer = null;
-    let cmpTimers = [];
-    let pipeTick = 0;
+    let topo = "fullstack";
 
     function sanitizeWorkName(raw) {
       const cleaned = (raw || "").trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
@@ -1258,141 +1553,82 @@
       document.getElementById("lang-en").classList.toggle("active", lang === "en");
       document.querySelectorAll("[data-i18n]").forEach((el) => {
         const key = el.getAttribute("data-i18n");
-        if (I18N[lang][key] !== undefined) {
-          el.innerHTML = I18N[lang][key];
-        }
+        if (I18N[lang][key] !== undefined) el.innerHTML = I18N[lang][key];
       });
-      renderComparePills();
-      replayComparison();
+      renderMeanwhile();
+      renderRoles();
       renderScenarioTabs();
       renderWorkbench();
       renderOnboarding();
-      renderPipelineTick(pipeTick);
+      updateMwPlayBtn();
     }
 
-    /* Act 1: Hero Pipeline Animation (6 beats including Gate block -> retry pass) */
-    const PIPE_LOGS = {
-      zh: [
-        "$ ./wf --work shop work show  # 自动加载多仓上下文与规则",
-        "$ ./wf worktree add backend & admin feat/order-export  # 双仓隔离并行开发",
-        "$ ./wf task advance TASK-01 --review pass  # 独立零上下文盲审通过",
-        "✗ ./wf gate run backend ... → exit 4 (OrderExportIT 失败，已拦截推送！)",
-        "$ ./wf gate run backend ... → unit=42, it=18 (修复后重跑全绿 ✓)",
-        "✓ ./wf gate push + task complete → 精确推送已测 SHA，交付完成",
-      ],
-      en: [
-        "$ ./wf --work shop work show  # Auto-load multi-repo context & rules",
-        "$ ./wf worktree add backend & admin feat/order-export  # Parallel isolated worktrees",
-        "$ ./wf task advance TASK-01 --review pass  # Independent blind review passed",
-        "✗ ./wf gate run backend ... → exit 4 (OrderExportIT failed — push blocked!)",
-        "$ ./wf gate run backend ... → unit=42, it=18 (Fixed & re-gated green ✓)",
-        "✓ ./wf gate push + task complete → Exact verified SHA shipped cleanly",
-      ],
-    };
+    /* Act 2: Meanwhile Parallel Worlds */
+    function renderMeanwhile() {
+      const beats = MEANWHILE_BEATS[lang];
+      const cur = beats[mwIdx];
+      const timesWrap = document.getElementById("mw-times");
+      timesWrap.innerHTML = beats.map((b, i) => `
+        <button class="mw-time-btn ${i === mwIdx ? "active" : ""} ${b.decision ? "human-decision" : ""}" data-midx="${i}" type="button">
+          <span class="dot"></span><span>${b.time}</span>
+        </button>
+      `).join("");
+      timesWrap.querySelectorAll(".mw-time-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          stopMwAutoplay();
+          mwIdx = Number(btn.getAttribute("data-midx"));
+          renderMeanwhile();
+        });
+      });
 
-    function renderPipelineTick(tick) {
-      const nodes = document.querySelectorAll(".pipe-node");
-      const conns = document.querySelectorAll(".pipe-connector");
-      const tag = (k) => document.querySelector(`[data-ptag="${k}"]`);
-      document.getElementById("pipe-step-tag").textContent = `0${tick + 1} / 06`;
-      document.getElementById("pipe-log").textContent = PIPE_LOGS[lang][tick];
+      document.getElementById("mw-human-title").textContent = cur.hTitle;
+      document.getElementById("mw-human-desc").textContent = cur.hDesc;
+      const mood = document.getElementById("mw-mood-pill");
+      mood.textContent = cur.hMood;
+      mood.className = "mw-mood-pill" + (cur.decision ? " decision" : "");
 
-      nodes.forEach((n) => n.classList.remove("active", "done", "blocked"));
-      conns.forEach((c) => c.classList.remove("lit"));
+      const bridge = document.getElementById("mw-bridge");
+      bridge.className = "mw-bridge" + (cur.decision ? " connected" : "");
+      document.getElementById("mw-bridge-badge").textContent = cur.bridge;
 
-      const setNode = (pstep, cls) => document.querySelectorAll(`[data-pstep="${pstep}"]`).forEach((n) => n.classList.add(cls));
-      const setTag = (k, txt) => { const el = tag(k); if (el) el.textContent = txt; };
-
-      const doneTxt = lang === "zh" ? "通过 ✓" : "DONE ✓";
-      const runTxt = lang === "zh" ? "进行中" : "ACTIVE";
-      const blkTxt = lang === "zh" ? "已拦截 ✕" : "BLOCKED";
-      const waitTxt = "WAIT";
-
-      ["0", "1a", "1b", "2", "3", "5"].forEach((k) => setTag(k, waitTxt));
-      const gateSub = document.getElementById("pipe-gate-sub");
-      gateSub.textContent = I18N[lang]["pipe.s3"];
-
-      if (tick === 0) {
-        setNode(0, "active"); setTag("0", runTxt);
-      } else if (tick === 1) {
-        setNode(0, "done"); setTag("0", doneTxt); conns[0].classList.add("lit");
-        setNode(1, "active"); setTag("1a", runTxt); setTag("1b", runTxt);
-      } else if (tick === 2) {
-        setNode(0, "done"); setTag("0", doneTxt); conns[0].classList.add("lit");
-        setNode(1, "done"); setTag("1a", doneTxt); setTag("1b", doneTxt); conns[1].classList.add("lit");
-        setNode(2, "active"); setTag("2", runTxt);
-      } else if (tick === 3) {
-        setNode(0, "done"); setTag("0", doneTxt); conns[0].classList.add("lit");
-        setNode(1, "done"); setTag("1a", doneTxt); setTag("1b", doneTxt); conns[1].classList.add("lit");
-        setNode(2, "done"); setTag("2", doneTxt); conns[2].classList.add("lit");
-        setNode(3, "blocked"); setTag("3", blkTxt);
-        gateSub.textContent = lang === "zh" ? "exit 4 · OrderExportIT 失败，禁止推送" : "exit 4 · OrderExportIT failed, push blocked";
-      } else if (tick === 4) {
-        setNode(0, "done"); setTag("0", doneTxt); conns[0].classList.add("lit");
-        setNode(1, "done"); setTag("1a", doneTxt); setTag("1b", doneTxt); conns[1].classList.add("lit");
-        setNode(2, "done"); setTag("2", doneTxt); conns[2].classList.add("lit");
-        setNode(3, "done"); setTag("3", doneTxt); conns[3].classList.add("lit");
-        gateSub.textContent = lang === "zh" ? "修复重跑通过 · unit=42, it=18 (0 skipped)" : "Fixed & re-gated · unit=42, it=18 (0 skipped)";
-      } else {
-        setNode(0, "done"); setTag("0", doneTxt); conns[0].classList.add("lit");
-        setNode(1, "done"); setTag("1a", doneTxt); setTag("1b", doneTxt); conns[1].classList.add("lit");
-        setNode(2, "done"); setTag("2", doneTxt); conns[2].classList.add("lit");
-        setNode(3, "done"); setTag("3", doneTxt); conns[3].classList.add("lit");
-        setNode(5, "done"); setTag("5", doneTxt);
-      }
+      document.getElementById("mw-ai-title").textContent = cur.aTitle;
+      document.getElementById("mw-ai-desc").textContent = cur.aDesc;
+      document.getElementById("mw-ai-cmd").textContent = cur.aCmd;
+      const st = document.getElementById("mw-ai-status");
+      st.textContent = cur.aStatus;
+      st.className = "mw-ai-status" + (cur.aCls ? " " + cur.aCls : "");
     }
 
-    setInterval(() => {
-      pipeTick = (pipeTick + 1) % 6;
-      renderPipelineTick(pipeTick);
-    }, 2400);
+    function updateMwPlayBtn() {
+      const btn = document.getElementById("mw-play");
+      btn.classList.toggle("active", Boolean(mwTimer));
+      btn.textContent = mwTimer ? I18N[lang]["mw.pause"] : I18N[lang]["mw.play"];
+    }
 
-    /* Act 2: Comparison */
-    function renderComparePills() {
-      const box = document.getElementById("compare-pills");
-      box.innerHTML = COMPARE_PILLS[lang].map((p) => `
-        <div class="compare-pill">
-          <span class="bad">${p.bad}</span>
-          <span class="good">${p.good}</span>
+    function stopMwAutoplay() {
+      if (mwTimer) { clearInterval(mwTimer); mwTimer = null; }
+      updateMwPlayBtn();
+    }
+
+    function startMwAutoplay() {
+      stopMwAutoplay();
+      mwTimer = setInterval(() => {
+        mwIdx = (mwIdx + 1) % MEANWHILE_BEATS[lang].length;
+        renderMeanwhile();
+      }, 3200);
+      updateMwPlayBtn();
+    }
+
+    function renderRoles() {
+      document.getElementById("roles-bar").innerHTML = ROLES[lang].map((r) => `
+        <div class="role-item ${r.human ? "human-role" : ""}">
+          <strong>${r.k}</strong>
+          <span>${r.v}</span>
         </div>
       `).join("");
     }
 
-    function replayComparison() {
-      cmpTimers.forEach(clearTimeout);
-      cmpTimers = [];
-      const leftBox = document.getElementById("cmp-left-lines");
-      const rightBox = document.getElementById("cmp-right-lines");
-      const lb = document.getElementById("cmp-left-badge");
-      const rb = document.getElementById("cmp-right-badge");
-      lb.className = "status-chip"; lb.textContent = "RUNNING";
-      rb.className = "status-chip"; rb.textContent = "RUNNING";
-
-      const data = COMPARE_SCRIPT[lang];
-      leftBox.innerHTML = data.left.map((l) => `<div class="tline ${l.cls}">${l.text}</div>`).join("");
-      rightBox.innerHTML = data.right.map((l) => `<div class="tline ${l.cls}">${l.text}</div>`).join("");
-
-      const lNodes = leftBox.querySelectorAll(".tline");
-      const rNodes = rightBox.querySelectorAll(".tline");
-      data.left.forEach((_, idx) => {
-        cmpTimers.push(setTimeout(() => {
-          lNodes[idx].classList.add("show");
-          rNodes[idx].classList.add("show");
-          if (idx === 4) {
-            rb.className = "status-chip fail";
-            rb.textContent = lang === "zh" ? "GATE 拦截" : "BLOCKED";
-          }
-          if (idx === data.left.length - 1) {
-            lb.className = "status-chip fail";
-            lb.textContent = lang === "zh" ? "线上回归 ✗" : "INCIDENT ✗";
-            rb.className = "status-chip pass";
-            rb.textContent = lang === "zh" ? "验证交付 ✓" : "VERIFIED ✓";
-          }
-        }, 380 * (idx + 1)));
-      });
-    }
-
-    /* Act 3: Interactive Workbench */
+    /* Act 4: Interactive Workbench */
     function renderScenarioTabs() {
       const wrap = document.getElementById("scenario-tabs");
       wrap.innerHTML = SCENARIOS[lang].map((s, idx) => `
@@ -1400,7 +1636,7 @@
       `).join("");
       wrap.querySelectorAll(".scenario-tab").forEach((btn) => {
         btn.addEventListener("click", () => {
-          stopAutoplay();
+          stopWbAutoplay();
           scenarioIdx = Number(btn.getAttribute("data-sidx"));
           stepIdx = 0;
           renderScenarioTabs();
@@ -1446,24 +1682,24 @@
       }).join("");
       list.querySelectorAll(".step-item").forEach((el) => {
         el.addEventListener("click", () => {
-          stopAutoplay();
+          stopWbAutoplay();
           stepIdx = Number(el.getAttribute("data-step"));
           renderWorkbench();
         });
       });
     }
 
-    function stopAutoplay() {
+    function stopWbAutoplay() {
       if (wbTimer) { clearInterval(wbTimer); wbTimer = null; }
       const btn = document.getElementById("wb-autoplay");
-      btn.classList.remove("playing");
+      btn.classList.remove("active");
       btn.innerHTML = `▶ <span>${I18N[lang]["wb.play"]}</span>`;
     }
 
-    function startAutoplay() {
-      stopAutoplay();
+    function startWbAutoplay() {
+      stopWbAutoplay();
       const btn = document.getElementById("wb-autoplay");
-      btn.classList.add("playing");
+      btn.classList.add("active");
       btn.innerHTML = `⏸ <span>${I18N[lang]["wb.pause"]}</span>`;
       wbTimer = setInterval(() => {
         const sc = SCENARIOS[lang][scenarioIdx];
@@ -1472,7 +1708,7 @@
       }, 2800);
     }
 
-    /* Act 4: Interactive Onboarding Generator */
+    /* Act 5: Onboarding Generator */
     function renderOnboarding() {
       const workName = sanitizeWorkName(document.getElementById("work-name-input").value);
       const list = TOPOLOGIES[lang];
@@ -1484,10 +1720,7 @@
         </button>
       `).join("");
       grid.querySelectorAll(".topo-card").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          topo = btn.getAttribute("data-topo");
-          renderOnboarding();
-        });
+        btn.addEventListener("click", () => { topo = btn.getAttribute("data-topo"); renderOnboarding(); });
       });
 
       const current = list.find((t) => t.id === topo) || list[1];
@@ -1502,18 +1735,12 @@
 
       document.getElementById("gen-prompt").textContent = promptText;
       document.getElementById("gen-cli").textContent = cliText;
-
       document.getElementById("signals-row").innerHTML = SIGNALS[lang].map((s) => `
-        <div class="signal-card">
-          <strong>${s.title}</strong>
-          <span>${s.body.replaceAll("{w}", workName)}</span>
-        </div>
+        <div class="signal-card"><strong>${s.title}</strong><span>${s.body.replaceAll("{w}", workName)}</span></div>
       `).join("");
     }
 
-    async function copyText(elId, btnId) {
-      const text = document.getElementById(elId).textContent;
-      const btn = document.getElementById(btnId);
+    async function copyRaw(text, btn, defaultLabel, copiedLabel) {
       try {
         await navigator.clipboard.writeText(text);
       } catch (_) {
@@ -1525,45 +1752,62 @@
         ta.remove();
       }
       btn.classList.add("copied");
-      btn.textContent = I18N[lang]["ob.copied"];
-      setTimeout(() => {
-        btn.classList.remove("copied");
-        btn.textContent = I18N[lang]["ob.copy"];
-      }, 1800);
+      btn.textContent = copiedLabel;
+      setTimeout(() => { btn.classList.remove("copied"); btn.textContent = defaultLabel; }, 1800);
     }
 
-    /* Event bindings */
+    /* Events */
     document.getElementById("lang-zh").addEventListener("click", () => { lang = "zh"; applyTranslations(); });
     document.getElementById("lang-en").addEventListener("click", () => { lang = "en"; applyTranslations(); });
-    document.getElementById("cmp-replay").addEventListener("click", replayComparison);
-    document.getElementById("wb-prev").addEventListener("click", () => { stopAutoplay(); if (stepIdx > 0) { stepIdx--; renderWorkbench(); } });
+    document.getElementById("hero-copy-btn").addEventListener("click", () => {
+      copyRaw(document.getElementById("hero-cmd-text").textContent, document.getElementById("hero-copy-btn"), "✓", "★");
+    });
+    document.getElementById("hero-play-btn").addEventListener("click", () => {
+      document.getElementById("meanwhile").scrollIntoView({ behavior: "smooth" });
+      mwIdx = 0;
+      renderMeanwhile();
+      startMwAutoplay();
+    });
+    document.getElementById("mw-prev").addEventListener("click", () => {
+      stopMwAutoplay();
+      mwIdx = (mwIdx - 1 + MEANWHILE_BEATS[lang].length) % MEANWHILE_BEATS[lang].length;
+      renderMeanwhile();
+    });
+    document.getElementById("mw-next").addEventListener("click", () => {
+      stopMwAutoplay();
+      mwIdx = (mwIdx + 1) % MEANWHILE_BEATS[lang].length;
+      renderMeanwhile();
+    });
+    document.getElementById("mw-play").addEventListener("click", () => { mwTimer ? stopMwAutoplay() : startMwAutoplay(); });
+
+    document.getElementById("wb-prev").addEventListener("click", () => { stopWbAutoplay(); if (stepIdx > 0) { stepIdx--; renderWorkbench(); } });
     document.getElementById("wb-next").addEventListener("click", () => {
-      stopAutoplay();
+      stopWbAutoplay();
       const max = SCENARIOS[lang][scenarioIdx].steps.length - 1;
       if (stepIdx < max) { stepIdx++; renderWorkbench(); }
     });
-    document.getElementById("wb-autoplay").addEventListener("click", () => { wbTimer ? stopAutoplay() : startAutoplay(); });
-    document.getElementById("hero-play-btn").addEventListener("click", () => {
-      document.getElementById("workbench").scrollIntoView({ behavior: "smooth" });
-      stepIdx = 0;
-      renderWorkbench();
-      startAutoplay();
-    });
+    document.getElementById("wb-autoplay").addEventListener("click", () => { wbTimer ? stopWbAutoplay() : startWbAutoplay(); });
     document.getElementById("work-name-input").addEventListener("input", renderOnboarding);
-    document.getElementById("copy-prompt").addEventListener("click", () => copyText("gen-prompt", "copy-prompt"));
-    document.getElementById("copy-cli").addEventListener("click", () => copyText("gen-cli", "copy-cli"));
+    document.getElementById("copy-prompt").addEventListener("click", () => {
+      copyRaw(document.getElementById("gen-prompt").textContent, document.getElementById("copy-prompt"), I18N[lang]["ob.copy"], I18N[lang]["ob.copied"]);
+    });
+    document.getElementById("copy-cli").addEventListener("click", () => {
+      copyRaw(document.getElementById("gen-cli").textContent, document.getElementById("copy-cli"), I18N[lang]["ob.copy"], I18N[lang]["ob.copied"]);
+    });
     document.addEventListener("keydown", (e) => {
       if (document.activeElement && document.activeElement.tagName === "INPUT") return;
-      if (e.key === "ArrowLeft") { stopAutoplay(); if (stepIdx > 0) { stepIdx--; renderWorkbench(); } }
+      if (e.key === "ArrowLeft") { stopWbAutoplay(); if (stepIdx > 0) { stepIdx--; renderWorkbench(); } }
       if (e.key === "ArrowRight") {
-        stopAutoplay();
+        stopWbAutoplay();
         const max = SCENARIOS[lang][scenarioIdx].steps.length - 1;
         if (stepIdx < max) { stepIdx++; renderWorkbench(); }
       }
     });
 
-    /* Initial render */
+    /* Init */
+    mwIdx = 0;
     applyTranslations();
+    startMwAutoplay();
   </script>
 </body>
 </html>

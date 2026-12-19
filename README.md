@@ -3,10 +3,12 @@
 > **Your agents change. Your workflow stays.**
 >
 > **AI 可以换，工程体系一直在。**
+>
+> **让 AI 自主推进研发，让人始终掌握决策权。**
 
 **面向 AI 编程的本地优先研发工作流系统**（A local-first engineering workflow system for AI coding）。
 
-Code Home Repo 独立于具体 AI 编程工具，帮你统一管理项目上下文、研发状态、工程方法、交付标准与复盘沉淀——即使今天换掉正在使用的 AI 工具或开启全新会话，你的项目规范、工作进度、验证剧本与工程经验依然完整留在本地，由新的 Agent 无缝接手并按一致标准继续推进。
+Code Home Repo 独立于具体 AI 编程工具，帮你统一管理项目上下文、研发状态、工程方法、交付标准与复盘沉淀——平时由 AI 按既定规范与门禁自主推进开发、排查、自修与验收，只在关键节点把方案取舍、权限边界与最终签收交给人做决定；即使今天换掉正在使用的 AI 工具或开启全新会话，你的工程体系与研发进度依然完整留在本地，由新的 Agent 无缝接手继续推进。
 
 - **在线交互演示（中 / EN）**：[https://ismxy0934.github.io/code-home-repo/](https://ismxy0934.github.io/code-home-repo/)（本地可直接打开 [site/index.html](site/index.html)）
 - **完整工作流与 CLI 契约**：[docs/workflow.md](docs/workflow.md)
