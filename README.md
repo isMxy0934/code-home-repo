@@ -27,7 +27,7 @@ flowchart TD
     A --> S["工程方法 · wf-* Skills"]
     R --> CLI["./wf 确定性 CLI"]
     S --> CLI
-    CLI <--> W["work/Work 项目包"]
+    CLI <--> W["work/Work 多仓工作空间"]
     CLI --> DEV["Worktree 开发与定测"]
     CLI --> REV["Gate 门禁 · 独立盲审"]
     DEV --> REV
@@ -43,7 +43,7 @@ flowchart TD
 | **工程方法（Workflow Skills）** | `.agents/skills/wf-*/SKILL.md` | 澄清、方案、开发、盲审、测试、验证、巡检、收尾、清理与复盘 |
 | **业务验证剧本（Verification Skills）** | `work/<Work>/env/<repo>/verification/` | 经过实跑与零上下文复验的功能级启动、造数、操作、断言与清理指南 |
 | **确定性工具箱** | `wf`、`scripts/workflow/`、`scripts/` | 统一 CLI、Markdown 主存储 + SQLite 索引、Worktree 与推送门禁、自检与遥测 |
-| **独立项目包（Work）** | `work/<Work>/` | 按项目隔离仓库清单、项目专属规则（`config/rules.md`）、环境脚本与工作记录 |
+| **独立工作空间（Work）** | `work/<Work>/` | 按公司、产品域或副业隔离的多仓空间，统一管理其下多个协同仓库清单、共享规则（`config/rules.md`）、环境脚本与跨仓工作记录 |
 | **本机状态（不进 Git）** | `.local/`、`tmp/cache/sqlite/` | 门禁凭据、复盘会话队列、脱敏遥测事件、UI 验收图文报告与可重建索引 |
 
 ---
@@ -69,8 +69,18 @@ flowchart TD
 
 ## 核心设计机制
 
-### 1. 多项目隔离（Work）
-每个项目组拥有独立的 `work/<Work>/`，各自维护 `config/repos.json`、`config/rules.md`（仓风格、改动边界与工具路由）、`env/` 环境脚本与工作记录。不同 Work 可使用相同仓库别名互不干扰，接入新项目无需改动任何框架脚本或全局 Skill。
+### 1. 多工作空间隔离（Work）
+**Work 是一个独立工作空间（Space）**，通常按公司、产品域或个人副业划分，**一个 Work 下统一管理多个协同开发的代码仓库**（而不是一个仓库建一个 Work）：
+
+```text
+Home Repo（工程中枢）
+ └── work/<work-name>/      ← 独立工作空间（例如 acme、ecommerce、side-lab）
+      ├── config/           ← 该空间下协同的多个仓库（backend / admin / web / mobile…）与共享规则
+      ├── env/              ← 单仓/跨仓本地联调环境与验证剧本
+      └── tasks/ plans/ …   ← 跨多个仓库协同推进的任务、用例与验收证据
+```
+
+不同 Work 彼此完全隔离，可以使用相同仓库别名（如各自都有 `backend`、`web`）互不干扰，接入新空间无需改动任何框架脚本或全局 Skill。
 
 ### 2. 按风险分级（`light` / `standard`）
 交付要求由 `./wf task context` 与 `./wf task check` 统一推导，避免一刀切的流程仪式：
@@ -102,9 +112,9 @@ flowchart TD
 # 2. 环境自检（空白仓库与已配置 Work 均可直接运行）
 ./wf doctor
 
-# 3. 一键接入你的本地 Git 仓库，自动生成 work/<name>/ 配置与项目规则骨架
-./wf init my-project --repo-path /path/to/your-backend --ref-path /path/to/your-frontend
-./wf --work my-project doctor --local
+# 3. 为你的公司 / 产品域 / 副业起一个 Work 名，并一次挂载多个协同仓库
+./wf init acme --repo-path backend=/path/to/your-backend --ref-path web=/path/to/your-frontend
+./wf --work acme doctor --local
 ```
 
 ### 日常常用操作
@@ -134,15 +144,15 @@ flowchart TD
 
 ---
 
-## 新项目 / 新仓库接入清单
+## 新工作空间（Work）与仓库接入清单
 
-在同一个 Home Repo 下新增独立项目（Work），推荐直接运行 `./wf init` 一键生成骨架并自动探测本地 Git 仓库：
+先确定本次要接入的仓库属于**已有 Work**（同一产品线/公司协同开发），还是需要新建一个**独立 Work**（不同公司或个人副业）。新建工作空间推荐直接运行 `./wf init`，主动指定 Work 名称并挂载其下的多个协同仓库：
 
 ```sh
-./wf init my-project --repo-path backend=/path/to/my-backend --ref-path web=/path/to/my-web
+./wf init acme --repo-path backend=/path/to/api --repo-path admin=/path/to/admin --ref-path web=/path/to/web
 ```
 
-也可在 `work/<Work>/` 下手动维护与追加：
+也可在 `work/<Work>/` 下手动维护或向已有 Work 追加仓库：
 
 1. **`work/<Work>/config/repos.json`**（权限边界配置）：配置 `baseDir`、`worktreeBaseDir`、`branchPolicy` 与 `repos`（别名、`active`/`reference` 权限、本地路径、远端地址、默认分支、上下文文件及 `testPhases`）。
 2. **创建 Work 或追加仓库**：运行 `./wf work create <Work> --repo <alias1> [--repo <alias2>]` 生成 `work/<Work>/config/work.json`；后续追加用 `./wf --work <Work> repo register <alias> --rev <N>`。

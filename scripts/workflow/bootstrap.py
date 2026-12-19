@@ -209,7 +209,13 @@ def _atomic_publish_work(work_dir, files):
 
 
 def init_work(ws, args, warnings):
-    name = slug(args.name)
+    raw_name = (args.name or "").strip() if isinstance(args.name, str) else ""
+    require(
+        bool(raw_name),
+        "请主动指定工作空间（Work）名称——Work 按公司、产品域或个人副业划分，同一 Work 下可管理多个协同仓库。"
+        "示例：./wf init acme --repo-path backend=/path/to/api --repo-path web=/path/to/web",
+    )
+    name = slug(raw_name)
     require(not args.work or args.work == name, "两个 Work 参数不一致。")
     work_dir = _assert_clean_target(ws, name)
 
@@ -284,6 +290,11 @@ def init_work(ws, args, warnings):
     return {
         "work": name,
         "work_dir": f"work/{name}",
+        "note": (
+            f"已初始化工作空间（Work）'{name}'，当前管理 {len(repos)} 个仓库。"
+            "一个 Work 对应一个独立空间（如某公司、产品域或个人副业），同一空间下的多个协同仓库（前后端/移动端等）"
+            "可继续写入 config/repos.json 并用 ./wf repo register 加入；不同业务域请另建独立 Work 隔离。"
+        ),
         "repos": [{"alias": r["alias"], "name": r["name"], "mode": r["mode"], "stack": r["stack"]} for r in repos],
         "files": sorted(files),
         "next_steps": next_steps,
@@ -434,8 +445,8 @@ def run_demo_sandbox():
                 "final_status": done["status"],
             },
             "next_steps": [
-                "./wf demo --setup  # 在 work/demo 落地可交互示例空间",
-                "./wf init my-project --repo-path /path/to/your-repo  # 接入你自己的 Git 仓库",
+                "./wf demo --setup  # 在 work/demo 落地可交互示例空间（内含 backend + admin 双仓）",
+                "./wf init acme --repo-path backend=/path/to/api --repo-path web=/path/to/web  # 按你的公司/产品域命名 Work 并挂载多个协同仓库",
                 "./wf doctor  # 检查当前环境与 Work 配置",
             ],
         }
@@ -460,8 +471,8 @@ def framework_doctor():
         "git": {"available": bool(git_ver), "version": git_ver},
         "works": [],
         "next_steps": [
-            "./wf demo  # 零污染 3 秒体验完整工作流闭环",
+            "./wf demo  # 零污染 3 秒体验完整多仓工作空间闭环",
             "./wf demo --setup  # 在 work/demo 创建可交互示例空间",
-            "./wf init my-project --repo-path /path/to/your-repo  # 接入你自己的 Git 仓库",
+            "./wf init acme --repo-path backend=/path/to/api --repo-path web=/path/to/web  # 按你的公司/产品域命名 Work 并接入多个协同仓库",
         ],
     }

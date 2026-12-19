@@ -112,8 +112,13 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(v["status"], "pass")
 
     def test_init_placeholder_and_repo_autodetect_and_guards(self):
+        missing_name = self.run_wf("init", code=2)
+        self.assertEqual(missing_name["error"]["code"], "INVALID_INPUT")
+        self.assertIn("工作空间（Work）", missing_name["error"]["message"])
+
         dry = self.run_wf("init", "starter", "--dry-run")
         self.assertTrue(dry["dry_run"])
+        self.assertIn("工作空间（Work）", dry["result"]["note"])
         self.assertFalse((self.root / "work/starter").exists())
 
         created = self.run_wf("init", "starter")

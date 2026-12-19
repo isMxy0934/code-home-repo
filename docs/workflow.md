@@ -4,6 +4,12 @@
 
 这一版用于本地多 Agent 试验。只需 Python 3.10+、SQLite JSON 函数和 macOS 或 Linux。FTS5 trigram 不可用时回退到子串查询。所有命令均从 Home Repo 根目录执行。
 
+### 核心概念（4 词）
+- **Home Repo**：本地工程中枢，承载通用规则、Skills 与 `./wf` CLI。
+- **Work（工作空间）**：位于 `work/<name>/`，按公司、产品域或副业隔离的独立空间；**一个 Work 下统一管理多个协同开发的代码仓库**，共享规则、环境脚本与跨仓任务记录。
+- **Repo（代码仓）**：归属于某个 Work 下的具体 Git 仓库（如 `backend`、`admin`、`web`），区分 `active`（主力开发）与 `reference`（只读参考）。
+- **Task（任务）**：在 Work 内追踪的单仓或跨仓研发交付单元。
+
 ## 先看现状
 
 ```sh
@@ -76,8 +82,8 @@
 `--work` 优先，其后用指定任务、`WF_TASK`、`WF_WORK`、目标仓库或当前目录推断。没有唯一匹配时返回候选，绝不自动选取第一个。指定任务与显式 Work 不一致时拒绝。每个进程可以有独立的环境，不使用全局当前 Work。跨机器接手只能看到已同步的数据。
 
 ```sh
-# 无初始仓库可直接预览创建；一键初始化新 Work 推荐使用 ./wf init
-./wf init my-project --repo-path /path/to/your-repo --dry-run
+# 一键初始化新的工作空间（Work，按公司/业务域命名）并挂载多个协同仓库
+./wf init acme --repo-path backend=/path/to/api --repo-path web=/path/to/web --dry-run
 ./wf work create lab --dry-run
 ./wf --work demo work show
 ./wf --work demo repo resolve backend
