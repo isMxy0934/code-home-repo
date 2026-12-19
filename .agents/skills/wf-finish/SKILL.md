@@ -15,7 +15,7 @@ description: "核对交付证据并完成单任务或批量工作记录收尾：
 
 ## 2. 核验交付证据
 
-1. 以各仓 `origin/<defaultBranch>` 为交付基线（除非用户指定其他交付目标）。核对 PR 来源、head SHA、base、合入提交、测试门禁、CI、部署与 `./wf verify show` 摘要；用 `git ls-remote origin refs/heads/<defaultBranch>` 或 `gh pr view` 核实基线。查询失败、证据过期或版本不符时标为待核实并保留；仅推送、CI 通过、PR 关闭或上游消失都不能证明已合并。
+1. 以各仓 `origin/<defaultBranch>` 为交付基线（除非用户指定其他交付目标）。核对 PR 来源、head SHA、base、合入提交、测试门禁、CI、部署与 `./wf verify show` 摘要；用 `git ls-remote origin refs/heads/<defaultBranch>` 或代码托管平台 CLI（如 `gh` / `glab`）核实基线。查询失败、证据过期或版本不符时标为待核实并保留；仅推送、CI 通过、PR 关闭或上游消失都不能证明已合并。
 2. 对照实际交付与方案范围：未合并、必要检查未通过或仍有阶段未交付时，不归档整个方案；主体已完仅剩尾项可建议拆出新小方案后再归档。仅在用户明确废弃时标 `dropped`，废弃不授权丢弃代码。
 3. 输出「任务 / 交付证据 / 建议动作或保留原因」，批量操作先列清单确认范围再执行；单项完成、归档或关闭须有对应授权。
 

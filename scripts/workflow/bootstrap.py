@@ -130,9 +130,14 @@ def _default_rules_md(name, repos):
         lines.append(f"- `{r['name']}`（别名 `{r['alias']}`，{role}，{r['stack']}）：补充该仓的接口兼容性、测试与改动红线。")
     lines.extend([
         "",
-        "## 工具路由（按需补充）",
-        "- **日志与数据库排障**：记录本项目使用的只读日志/数据库查询工具与服务名。",
-        "- **CI / 部署查询**：记录本项目使用的 CI 平台与分支命名规范。",
+        "## 工具选择（按需替换为本项目实际工具）",
+        "",
+        "| 使用场景 | 首选工具 | 备用方式与约束 |",
+        "| --- | --- | --- |",
+        "| 日志查询与巡检 | （如 Datadog / Grafana / CloudWatch） | 只读查询，限定服务、环境与时间窗 |",
+        "| 数据库查数 | （如 DBX MCP / 只读数据库客户端） | 仅允许单条 SELECT 与普通 EXPLAIN，大表带 LIMIT |",
+        "| CI/CD 构建与部署 | （如 GitHub Actions / CircleCI / GitLab CI） | 优先官方 CLI 查状态，失败时再查日志 |",
+        "| 本地 / 远端 Web 验收 | （如内置浏览器 / Playwright / 授权浏览器） | 缺工具时明确报告阻塞，禁止自行安装或越权 |",
         "",
     ])
     return "\n".join(lines)

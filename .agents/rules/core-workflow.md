@@ -19,6 +19,7 @@ description: "跨仓库通用核心红线（换新项目可直接复用）"
 - 所有开发任务一律通过 `./wf worktree add` 基于最新 `origin/<defaultBranch>` 建独立 worktree，新建分支须符合 `./wf repo resolve <alias>` 返回的 `branchPolicy`。跨仓改动按「提供方 → 消费方」拆分独立 PR 并互链。
 - **Push 前必过 `wf-test`**：禁止只跑新加的 1～2 个测试类就推送；`wf-test` 门禁优先于子仓旧文档中“不要本地跑测试”的过时表述，沙箱受阻时主动申请放行执行，不得静默跳过。
 
-## 4. 演进采集与密钥红线
+## 4. 工具路由、演进采集与密钥红线
+- **工具选择优先级**：用户明确指定 → 当前 Work 规则（`./wf work rules`）→ 当前 Agent 已具备且获准的等效能力；均不可用时明确报告阻塞，禁止自行安装工具或扩大权限。
 - 使用 Home Repo 遇到流程卡点或观察到跨任务协作偏好时，通过 `./wf feedback record --title <摘要>` 登记，留待 `wf-retro` 统一复盘（主任务中途不擅改规则）。
 - **严禁读取、打印、复制或提交任何子仓的 `.env*`、service account JSON 或密钥凭证**。

@@ -17,7 +17,7 @@ description: "单任务或跨仓批量清理本地工作树、本地分支、已
 
 1. 只处理目标 `active` 仓；排除主工作目录、默认分支、其他会话在用、锁定、detached 或归属不明的工作树。外部工具托管的资源单列，不用通用脚本强删。
 2. 逐个核对实际路径、分支与 `HEAD`；用 `git status --porcelain=v1 -uall --ignored=matching` 检查状态，有未提交、未跟踪、用途不明或需保留的忽略文件（常见构建缓存如 `target/`、`.next/` 除外）、未推送提交或检查失败时保留。
-3. 核验分支尖端是否已进入交付基线（默认 `origin/<defaultBranch>`）：只读阶段缺本地对象时用 `gh api compare` 或 PR 合入记录核验；获准清理前先 `git fetch origin <defaultBranch>` 再用 `git merge-base --is-ancestor <尖端> <基线SHA>`。若因 squash/rebase 非祖先，须证明对应 PR 合入提交已进入基线且来源仓、分支与 head SHA 一致。无法证实已交付时保留。
+3. 核验分支尖端是否已进入交付基线（默认 `origin/<defaultBranch>`）：只读阶段缺本地对象时用代码托管平台 CLI（如 `gh` / `glab`）或 PR 合入记录核验；获准清理前先 `git fetch origin <defaultBranch>` 再用 `git merge-base --is-ancestor <尖端> <基线SHA>`。若因 squash/rebase 非祖先，须证明对应 PR 合入提交已进入基线且来源仓、分支与 head SHA 一致。无法证实已交付时保留。
 4. 涉及生产观察（`observing`）中的任务，先确认已通过 `./wf task advance` 固定可核验的部署交付凭据，否则保留原工作树。
 5. 批量清理前列出「仓库与资源路径 / 交付证据 / 建议动作或保留原因」，取得对应授权后再执行；对有争议项单独保留。
 
