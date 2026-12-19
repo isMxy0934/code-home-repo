@@ -29,8 +29,6 @@ jobs:
           mkdir -p site/media
           curl -fSL --retry 3 -o site/media/code-home-repo.mp4 \
             https://github.com/isMxy0934/code-home-repo/releases/download/media-v1/Code-Home-Repo.mp4
-          curl -fSL --retry 3 -o site/media/code-home-repo-720p.mp4 \
-            https://github.com/isMxy0934/code-home-repo/releases/download/media-v1/Code-Home-Repo-720p.mp4
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload site artifact
