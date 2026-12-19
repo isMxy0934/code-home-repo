@@ -1,0 +1,9 @@
+{
+  "config": "synthetic-v1",
+  "versions": {
+    "base": {"scope_timeout": {"total": 1000, "errors": 30, "snapshot": "sample-v1", "coverage": true}},
+    "first": {"scope_timeout": {"total": 1000, "errors": 20, "snapshot": "sample-v1", "coverage": true}},
+    "second": {"scope_timeout": {"total": 1000, "errors": 5, "snapshot": "sample-v1", "coverage": true}},
+    "short": {"scope_timeout": {"total": 3, "errors": 0, "snapshot": "sample-v1", "coverage": true}}
+  }
+}

@@ -1,0 +1,487 @@
+"""在临时项目验证工作树、测试门禁与项目迁移。只向本地临时裸仓推送。"""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def write(file, content, executable=False):
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(content)
+    if executable:
+        file.chmod(0o755)
+
+
+def git(path, *args):
+    return subprocess.check_output(["git", "-C", path, "-c", "user.name=Test", "-c",
+        "user.email=test@example.org", "-c", "commit.gpgsign=false", *args], text=True).strip()
+
+
+class Sandbox(unittest.TestCase):
+    WORK = "demo"
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name).resolve()
+        self.home = self.base / "另一个 home"
+        self.repo = self.base / "client repo"
+        self.tree = self.base / "work trees/demo/topic"
+        self.remote = self.base / "bare.git"
+        self.scripts = self.home / "scripts"
+        self.runner = self.home / "work" / self.WORK / "env/demo/local/test.sh"
+        shutil.copytree(ROOT / "scripts", self.scripts, ignore=shutil.ignore_patterns("__pycache__"))
+        self.entry = dict(alias="api", name="demo", path=str(self.repo), mode="active",
+                          stack="Python", defaultBranch="main", remote=str(self.remote),
+                          contextFiles=["GUIDE.md"], testPhases=["pytest"])
+        self.config = dict(baseDir=str(self.base), worktreeBaseDir=str(self.base / "work trees"),
+                           repos=[self.entry])
+        self.save()
+        write(self.runner, """#!/bin/sh
+set -eu
+test "$HOME_TEST_TREE" = "$PWD"
+case "${1:-}" in
+  broken) exit 1 ;;
+  empty) exit 0 ;;
+  zero) echo '{"pytest":0}' > "$HOME_TEST_RESULTS"; exit ;;
+  changed) touch dirty ;;
+esac
+echo '{"pytest":2}' >> "$HOME_TEST_RESULTS"
+""", True)
+
+    def save(self):
+        write(self.home / "work" / self.WORK / "config/repos.json", json.dumps(self.config))
+
+    def setup_git(self):
+        git(self.base, "init", "-q", "--bare", "-b", "main", self.remote)
+        git(self.base, "init", "-q", "-b", "main", self.repo)
+        write(self.repo / "GUIDE.md", "hello")
+        write(self.repo / ".gitignore", "scratch/\ntarget/\n.next/\nnode_modules/\n*.private\n")
+        git(self.repo, "add", ".")
+        git(self.repo, "commit", "-qm", "base")
+        git(self.repo, "remote", "add", "origin", self.remote)
+        git(self.repo, "push", "-q", "origin", "main")
+        git(self.repo, "worktree", "add", "-qb", "topic", self.tree)
+
+    def command(self, *args, ok=True, **env):
+        result = subprocess.run(args, cwd=self.base, capture_output=True, text=True,
+                                env={**os.environ, **env})
+        self.assertEqual(result.returncode == 0, ok, (args, result.stdout, result.stderr))
+        self.assertNotIn("Traceback", result.stderr)
+        return result
+
+
+class Removal(Sandbox):
+    def setUp(self):
+        super().setUp()
+        self.setup_git()
+
+    def remove(self, *flags, ok=False):
+        return self.command(self.scripts / "worktree.sh", "remove", "api", self.tree, *flags, ok=ok)
+
+    def test_private_artifacts_survive_even_force(self):
+        for name in ("scratch/notes", "sub/target/draft", "a\nb.private"):
+            file = self.tree / name
+            write(file, "keep")
+            self.remove()
+            self.remove("--force")
+            self.assertEqual(file.read_text(), "keep")
+            file.unlink()
+
+    def test_individual_file_under_tracked_target(self):
+        write(self.tree / ".gitignore", "*.private\n")
+        write(self.tree / "target/source", "tracked")
+        git(self.tree, "add", ".")
+        git(self.tree, "commit", "-qm", "target is source")
+        write(self.tree / "target/notes.private", "keep")
+        self.remove("--force")
+
+    def test_global_attributes_warning_is_visible_and_nonblocking(self):
+        attributes = self.base / ".attributes_global"
+        attributes.symlink_to(attributes.name)
+        git(self.repo, "config", "core.attributesFile", attributes)
+        write(self.tree / "target/build", "cache")
+        self.assertIn(".attributes_global", self.remove(ok=True).stderr)
+        self.assertFalse(self.tree.exists())
+
+    def test_ignore_scan_warning_blocks_even_force(self):
+        exclude = self.base / "ignore"
+        exclude.symlink_to(exclude.name)
+        git(self.repo, "config", "core.excludesFile", exclude)
+        self.assertIn(str(exclude), self.remove("--force").stderr)
+        self.assertTrue(self.tree.exists())
+
+    def test_finder_metadata_only(self):
+        exclude = self.base / "ignore"
+        write(exclude, "/.DS_Store\n")
+        git(self.repo, "config", "core.excludesFile", exclude)
+        write(self.tree / ".DS_Store", "ignored")
+        write(self.tree / "nested/.DS_Store", "untracked")
+        self.remove(ok=True)
+        self.assertFalse(self.tree.exists())
+        self.assertEqual(git(self.repo, "config", "core.excludesFile"), str(exclude))
+
+    def test_finder_exception_does_not_hide_local_files(self):
+        write(self.tree / ".DS_Store", "metadata")
+        write(self.tree / "notes.private", "keep")
+        self.remove()
+        self.assertTrue((self.tree / "notes.private").exists())
+        (self.tree / "notes.private").unlink()
+        (self.tree / ".DS_Store").unlink()
+        (self.tree / ".DS_Store").symlink_to(self.tree / "GUIDE.md")
+        self.remove("--force")
+
+    def test_cache_only(self):
+        for cache in ("target", ".next", "node_modules"):
+            write(self.tree / cache / "build", "cache")
+        self.remove(ok=True)
+        self.assertFalse(self.tree.exists())
+
+    def test_tracked_changes_and_untracked_files(self):
+        write(self.tree / "GUIDE.md", "changed")
+        self.remove()
+        git(self.tree, "restore", "GUIDE.md")
+        write(self.tree / "draft", "keep")
+        self.remove()
+        self.assertTrue((self.tree / "draft").exists())
+
+    def test_reference_and_main(self):
+        self.command(self.scripts / "worktree.sh", "remove", "api", self.repo, ok=False)
+        self.entry["mode"] = "reference"
+        self.save()
+        self.remove()
+
+    def test_admin_generated_files_and_main_node_modules_symlink(self):
+        write(self.tree / ".gitignore", "node_modules\nnext-env.d.ts\ntsconfig.tsbuildinfo\n")
+        git(self.tree, "add", ".gitignore")
+        git(self.tree, "commit", "-qm", "admin gitignore")
+        write(self.repo / "node_modules/pkg/index.js", "keep me")
+        write(self.tree / "next-env.d.ts", "// generated")
+        write(self.tree / "tsconfig.tsbuildinfo", "{}")
+        (self.tree / "node_modules").symlink_to(self.repo / "node_modules")
+        self.remove(ok=True)
+        self.assertFalse(self.tree.exists())
+        self.assertEqual((self.repo / "node_modules/pkg/index.js").read_text(), "keep me")
+
+    def test_symlink_generated_files_and_external_node_modules_blocked(self):
+        write(self.tree / ".gitignore", "node_modules\nnext-env.d.ts\ntsconfig.tsbuildinfo\n")
+        git(self.tree, "add", ".gitignore")
+        git(self.tree, "commit", "-qm", "admin gitignore")
+        external = self.base / "other_node_modules"
+        external.mkdir()
+        (self.tree / "node_modules").symlink_to(external)
+        self.remove("--force")
+        (self.tree / "node_modules").unlink()
+        (self.tree / "next-env.d.ts").symlink_to(self.tree / "GUIDE.md")
+        self.remove("--force")
+        (self.tree / "next-env.d.ts").unlink()
+        write(self.tree / "sub/next-env.d.ts", "nested")
+        self.remove("--force")
+        self.assertTrue((self.tree / "sub/next-env.d.ts").exists())
+
+
+class Gate(Sandbox):
+    def setUp(self):
+        super().setUp()
+        self.setup_git()
+
+    def gate(self, action, *options, ok=True):
+        return self.command(self.scripts / "gate.py", action, "api", self.tree, *options, ok=ok)
+
+    def test_local_push_only_exact_version(self):
+        self.gate("push", ok=False)
+        git(self.tree, "tag", "topic")
+        self.gate("run", "all")
+        self.gate("check")
+        self.gate("push")
+        sha = git(self.tree, "rev-parse", "HEAD")
+        self.assertEqual(git(self.remote, "rev-parse", "topic"), sha)
+        git(self.tree, "commit", "--allow-empty", "-qm", "changed")
+        self.gate("push", ok=False)
+        self.assertEqual(git(self.remote, "rev-parse", "topic"), sha)
+
+    def test_invalid_or_failed_rerun_revokes_old_pass(self):
+        for option in ("broken", "empty", "zero", "changed"):
+            self.gate("run")
+            self.gate("run", option, ok=False)
+            (self.tree / "dirty").unlink(missing_ok=True)
+            self.gate("check", ok=False)
+
+    def test_missing_phase_or_changed_script(self):
+        self.entry["testPhases"].append("other")
+        self.save()
+        self.gate("run", ok=False)
+        self.entry["testPhases"].pop()
+        self.save()
+        self.gate("run")
+        write(self.runner, "#!/bin/sh\nexit 0\n", True)
+        self.gate("check", ok=False)
+
+    def test_untracked_staged_and_branch_switch(self):
+        self.gate("run")
+        write(self.tree / "new", "pending")
+        self.gate("check", ok=False)
+        git(self.tree, "add", "new")
+        self.gate("check", ok=False)
+        git(self.tree, "restore", "--staged", "new")
+        (self.tree / "new").unlink()
+        git(self.tree, "switch", "-qc", "other")
+        self.gate("check", ok=False)
+
+    def test_wrong_repository_or_push_target(self):
+        self.gate("run")
+        git(self.tree, "remote", "set-url", "--push", "origin", self.base / "other.git")
+        self.gate("check", ok=False)
+        self.entry["mode"] = "reference"
+        self.save()
+        self.gate("run", ok=False)
+
+    def test_push_target_debug_branch_and_rejections(self):
+        self.config["branchPolicy"] = {"style": "kebab-case", "quickDeployPrefix": "debug/"}
+        self.save()
+        self.gate("run")
+        sha = git(self.tree, "rev-parse", "HEAD")
+        self.gate("check", "--target", "debug/fast-check", ok=False)
+        self.gate("run", "--target", "debug/fast-check", ok=False)
+        for bad in ("", "-bad", "main", "master", "feat/fast", "debug/", "debug/BadCase",
+                    "debug/a/b", "debug/foo_bar", "debug/foo-", "other-branch"):
+            self.gate("push", "--target", bad, ok=False)
+        self.gate("push", "--target", "debug/fast-check")
+        self.assertEqual(git(self.remote, "rev-parse", "debug/fast-check"), sha)
+        self.command(self.scripts / "gate.py", "push", "--target", "debug/fast-two", "api", self.tree)
+        self.assertEqual(git(self.remote, "rev-parse", "debug/fast-two"), sha)
+        self.gate("push", "--target", "topic")
+        self.assertEqual(git(self.remote, "rev-parse", "topic"), sha)
+        self.config.pop("branchPolicy")
+        self.save()
+        self.gate("push", "--target", "debug/no-policy", ok=False)
+        self.config["branchPolicy"] = {"style": "kebab-case", "quickDeployPrefix": "debug/"}
+        self.save()
+        write(self.tree / "dirty", "pending")
+        self.gate("push", "--target", "debug/dirty-tree", ok=False)
+
+    def test_task_gate_base_compatibility_and_run_drift(self):
+        git(self.tree, "commit", "--allow-empty", "-qm", "topic work")
+        sha = git(self.tree, "rev-parse", "HEAD")
+        base = git(self.tree, "rev-parse", "refs/remotes/origin/main")
+
+        # gate run 入口基线不一致或运行期间远端基线漂移均拒绝
+        bad_env = dict(WF_GATE_TASK="TASK-1", WF_GATE_BRANCH="topic", WF_GATE_BASE="0" * 40, WF_GATE_SHA=sha)
+        self.command(self.scripts / "gate.py", "run", "api", self.tree, ok=False, **bad_env)
+
+        drift_runner = self.runner.read_text()
+        write(self.runner, f"""#!/bin/sh
+set -eu
+git -C "{self.repo}" commit --allow-empty -qm "mid-run advance"
+git -C "{self.repo}" push -q origin main
+echo '{{"pytest":2}}' >> "$HOME_TEST_RESULTS"
+""", True)
+        run_env = dict(WF_GATE_TASK="TASK-1", WF_GATE_BRANCH="topic", WF_GATE_BASE=base, WF_GATE_SHA=sha)
+        self.command(self.scripts / "gate.py", "run", "api", self.tree, ok=False, **run_env)
+        write(self.runner, drift_runner, True)
+
+        # 正常执行一次带任务的 gate run
+        base = git(self.tree, "rev-parse", "refs/remotes/origin/main")
+        run_env = dict(WF_GATE_TASK="TASK-1", WF_GATE_BRANCH="topic", WF_GATE_BASE=base, WF_GATE_SHA=sha, WF_SUMMARY="1")
+        out = self.command(self.scripts / "gate.py", "run", "api", self.tree, **run_env).stdout
+        proof = json.loads(out.splitlines()[-1])
+        check_env = dict(WF_GATE_TASK="TASK-1", WF_GATE_BRANCH="topic", WF_GATE_TIME=proof["time"])
+
+        # 默认分支合入无关提交（merge-base 不变）→ gate check / gate push 均放行
+        git(self.repo, "commit", "--allow-empty", "-qm", "unrelated main")
+        git(self.repo, "push", "-q", "origin", "main")
+        self.command(self.scripts / "gate.py", "check", "api", self.tree, **check_env)
+        self.command(self.scripts / "gate.py", "push", "api", self.tree, **check_env)
+
+        # 受测提交合并进默认分支（sha 成为默认分支祖先）→ gate check 放行
+        git(self.repo, "merge", "--no-ff", "-qm", "merge topic", "topic")
+        git(self.repo, "push", "-q", "origin", "main")
+        self.command(self.scripts / "gate.py", "check", "api", self.tree, **check_env)
+
+        # 默认分支被强推改写历史（recorded_base 不再是默认分支祖先）→ gate check / gate push 拒绝
+        git(self.repo, "reset", "--hard", base)
+        git(self.repo, "commit", "--amend", "--allow-empty", "-qm", "rewritten base")
+        git(self.repo, "push", "-qf", "origin", "main")
+        self.command(self.scripts / "gate.py", "check", "api", self.tree, ok=False, **check_env)
+        self.command(self.scripts / "gate.py", "push", "api", self.tree, ok=False, **check_env)
+
+        # 默认分支与特性分支存在共享提交被提前合入（merge-base 变化）→ gate check 拒绝
+        git(self.repo, "switch", "-qc", "side", git(self.repo, "rev-parse", "main"))
+        git(self.repo, "commit", "--allow-empty", "-qm", "shared side")
+        side_sha = git(self.repo, "rev-parse", "HEAD")
+        git(self.repo, "switch", "-q", "main")
+        git(self.tree, "merge", "--no-ff", "-qm", "include side", side_sha)
+        new_sha = git(self.tree, "rev-parse", "HEAD")
+        new_base = git(self.tree, "rev-parse", "refs/remotes/origin/main")
+        run_env2 = dict(WF_GATE_TASK="TASK-2", WF_GATE_BRANCH="topic", WF_GATE_BASE=new_base, WF_GATE_SHA=new_sha, WF_SUMMARY="1")
+        proof2 = json.loads(self.command(self.scripts / "gate.py", "run", "api", self.tree, **run_env2).stdout.splitlines()[-1])
+        check_env2 = dict(WF_GATE_TASK="TASK-2", WF_GATE_BRANCH="topic", WF_GATE_TIME=proof2["time"])
+        git(self.repo, "merge", "--ff-only", side_sha)
+        git(self.repo, "push", "-q", "origin", "main")
+        self.command(self.scripts / "gate.py", "check", "api", self.tree, ok=False, **check_env2)
+
+
+class Doctor(Sandbox):
+    def setUp(self):
+        super().setUp()
+        (self.scripts / "workflow.json").unlink(missing_ok=True)
+        write(self.home / "AGENTS.md", "# Home Repo\n通过 `./wf repo list` 查询仓库。\n")
+        write(self.home / "README.md", "见 [入口](AGENTS.md) 和 `wf-demo`")
+        write(self.home / ".agents/skills/wf-demo/SKILL.md",
+              "---\nname: wf-demo\ndescription: 演示\n---\n`./scripts/worktree.sh`")
+        write(self.home / ".agents/rules/core-workflow.md", "规则")
+        write(self.home / "work" / self.WORK / "config/rules.md", "项目专属规则")
+
+    def doctor(self, *args, ok=True):
+        result = self.command(ROOT / "scripts/doctor.py", "--root", self.home, "--json", *args, ok=ok)
+        return json.loads(result.stdout)
+
+    def test_portable_home_and_local_clone(self):
+        self.assertEqual(self.doctor("--strict")["skills"], 1)
+        self.doctor("--local", ok=False)
+        self.setup_git()
+        self.doctor("--local", "--strict")
+        (self.repo / "GUIDE.md").unlink()
+        git(self.repo, "remote", "set-url", "origin", "other")
+        report = self.doctor("--local", ok=False)
+        self.assertEqual(len(report["errors"]), 3)
+
+    def test_reference_without_adapter(self):
+        self.config["repos"].append(dict(name="mobile-x", alias="ios", stack="Swift",
+            remote="git@example.org:team/ios.git", defaultBranch="trunk",
+            contextFiles=[], path=str(self.base / "iOS"), mode="reference"))
+        self.save()
+        self.doctor("--strict")
+
+    def test_optional_feature_map_and_links(self):
+        self.doctor("--strict")
+        folder = self.home / "work" / self.WORK / "env/demo/features"
+        page = folder / "search/import.md"
+        write(page, "[索引](../README.md)")
+        self.assertIn("缺少功能验证地图索引", str(self.doctor(ok=False)["errors"]))
+        write(folder / "README.md", "[导入](search/import.md)")
+        self.doctor("--strict")
+        write(page, "[失效](missing.md)")
+        self.assertIn("missing.md", str(self.doctor(ok=False)["errors"]))
+        page.unlink()
+        self.assertIn("search/import.md", str(self.doctor(ok=False)["errors"]))
+
+    def test_feature_map_from_old_project(self):
+        write(self.home / "work" / self.WORK / "env/old-project/features/README.md", "旧项目")
+        self.assertIn("old-project", str(self.doctor("--strict", ok=False)["warnings"]))
+
+    def test_broken_skill_metadata_links_and_hook(self):
+        write(self.home / ".agents/skills/wf-demo/SKILL.md", "---\nname: old\n---\n`wf-missing`")
+        write(self.home / "README.md", "[丢失](nothing.md) 和 `./scripts/missing.sh`")
+        write(self.home / ".agents/hooks.json", '{"x":{"Stop":[{"command":"../scripts/lost"}]}}')
+        errors = str(self.doctor(ok=False)["errors"])
+        for cause in ("name", "wf-missing", "nothing.md", "missing.sh", "Stop"):
+            self.assertIn(cause, errors)
+
+    def test_project_drift_and_unscoped_logs(self):
+        self.config["repos"].append(dict(self.entry, name="service2", contextFiles=["../file"]))
+        self.save()
+        write(self.runner.parents[1] / "config/logs.md", "`service:example status:error`")
+        errors = str(self.doctor(ok=False)["errors"])
+        for cause in ("冲突", "重复", "contextFiles", "logs.md", "test.sh"):
+            self.assertIn(cause, errors)
+
+    def test_old_project_and_absolute_home(self):
+        write(self.home / "work" / self.WORK / "env/old-product/local/run.sh", "HOME=/home/olduser/project")
+        self.assertEqual(len(self.doctor()["warnings"]), 2)
+        self.doctor("--strict", ok=False)
+
+    def test_mismatched_log_environment_and_missing_helper(self):
+        write(self.runner.parents[1] / "config/logs.md",
+              "| 发布 | `qa` | 30m | `service:demo env:prod` |\n")
+        write(self.runner, '#!/bin/sh\npython3 "$HERE/missing.py"\n', True)
+        errors = str(self.doctor(ok=False)["errors"])
+        self.assertIn("qa", errors)
+        self.assertIn("missing.py", errors)
+
+    def test_dynamic_work_discovery_without_hardcoded_default(self):
+        shutil.move(str(self.home / "work" / self.WORK), str(self.home / "work/acme"))
+        write(self.home / "work/acme/config/work.json",
+              '{"name":"acme","schema":1,"rev":1,"status":"active","repos":["api"]}\n')
+        self.doctor("--strict")
+        write(self.home / "work/beta/config/work.json",
+              '{"name":"beta","schema":1,"rev":1,"status":"active","repos":["api"]}\n')
+        shutil.copy2(self.home / "work/acme/config/repos.json", self.home / "work/beta/config/repos.json")
+        res = subprocess.run([sys.executable, str(ROOT / "scripts/doctor.py"), "--root", str(self.home), "--json"],
+                             capture_output=True, text=True)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("WF_WORK", res.stderr)
+        env = {**os.environ, "WF_WORK": "acme"}
+        ok_res = subprocess.run([sys.executable, str(ROOT / "scripts/doctor.py"), "--root", str(self.home), "--json", "--strict"],
+                                capture_output=True, text=True, env=env)
+        self.assertEqual(ok_res.returncode, 0, ok_res.stdout + ok_res.stderr)
+
+    def test_required_commands_are_scoped_to_workflow(self):
+        self.config["workflowCommands"] = {"wf-demo": ["scripts/gate.py run", "scripts/gate.py push"]}
+        self.save()
+        skill = self.home / ".agents/skills/wf-demo/SKILL.md"
+        write(self.home / "README.md", "`./scripts/gate.py push`")
+        write(skill, skill.read_text() + "\n`./scripts/gate.py run`\n"
+              "<!-- ./scripts/gate.py push -->\n`./scripts/gate.py push-extra`")
+        errors = self.doctor(ok=False)["errors"]
+        self.assertEqual(len(errors), 1)
+        self.assertIn("gate.py push", errors[0])
+        write(skill, skill.read_text() + "\n`./scripts/gate.py push api path`")
+        self.doctor("--strict")
+
+    def test_invalid_command_map(self):
+        for invalid in (["wf-demo"], {"wf-demo": []}, {"wf-demo": "run"}, {"wf-unknown": ["run"]}):
+            self.config["workflowCommands"] = invalid
+            self.save()
+            self.assertIn("workflowCommands", str(self.doctor(ok=False)["errors"]))
+
+    def test_broken_manifest(self):
+        write(self.home / "work" / self.WORK / "config/repos.json", "{broken")
+        self.doctor(ok=False)
+
+    def test_verification_skills_checks(self):
+        vdir = self.home / "work" / self.WORK / "env/demo/verification"
+        write(vdir / "README.md", "# 验证索引\n- [demo-feat](demo-feat/SKILL.md)\n")
+        write(vdir / "demo-feat/SKILL.md", "# Demo\n关联 CASE-0123456789ab@1\n")
+        write(self.home / "work" / self.WORK / "cases/CASE-0123456789ab.md",
+              '---\n{"id":"CASE-0123456789ab","versions":[{"version":1}]}\n---\nbody\n')
+        self.doctor("--strict")
+        write(vdir / "demo-feat/SKILL.md", "# Demo\n关联 CASE-0123456789ab@2\n")
+        self.assertIn("未发布", str(self.doctor(ok=False)["errors"]))
+        write(vdir / "demo-feat/SKILL.md", "# Demo\n关联 CASE-0123456789ab@1\n")
+        write(self.home / "work" / self.WORK / "env/demo/features/README.md", "# Features\n")
+        write(self.home / "work" / self.WORK / "env/demo/features/demo-feat.md", "# Conflict\n")
+        self.assertIn("同名冲突", str(self.doctor(ok=False)["errors"]))
+
+    def test_live_workspace(self):
+        listed = json.loads(self.command(ROOT / "wf", "work", "list").stdout)
+        self.assertFalse(listed["warnings"])
+        active = [w["name"] for w in listed["result"] if w["status"] == "active"]
+        for name in active:
+            with self.subTest(work=name):
+                self.command(ROOT / "scripts/doctor.py", "--strict", WF_WORK=name)
+
+
+class UnifiedGate(Sandbox):
+    def test_wf_runs_and_checks_real_gate_in_registered_tree(self):
+        self.setup_git()
+        shutil.copy2(ROOT / "wf", self.home)
+        work = self.home / "work" / self.WORK / "config/work.json"
+        write(work, json.dumps(dict(schema=1, name=self.WORK, status="active", rev=1, repos=["api"])))
+        self.command(self.home / "wf", "task", "create", "--title", "测试", "--repo", "api", "--branch", "topic")
+        for action in ("run", "check", "push"):
+            args = ["--review", "pass"] if action == "run" else []
+            response = self.command(self.home / "wf", "gate", action, "api", self.tree, *args)
+            proof = json.loads(response.stdout)["result"]
+            self.assertEqual(proof["sha"], git(self.tree, "rev-parse", "HEAD"))
+            self.assertEqual(proof["passed"], {"pytest": 2})
+        write(self.tree / "changed", "dirty")
+        response = self.command(self.home / "wf", "gate", "check", "api", self.tree, ok=False)
+        self.assertEqual(json.loads(response.stdout)["error"]["code"], "INCOMPLETE")
+        self.assertEqual(json.loads(response.stdout)["error"]["details"]["reason"], "WORKTREE_DIRTY")

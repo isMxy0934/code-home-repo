@@ -1,0 +1,9 @@
+{
+  "workflowCommands": {
+    "wf-develop": ["wf status", "wf worktree add"],
+    "wf-test": ["wf doctor", "wf gate run", "wf gate check", "wf gate push"],
+    "wf-finish": ["wf retro remind"],
+    "wf-cleanup": ["wf worktree remove", "wf worktree prune"],
+    "wf-retro": ["wf retro pending", "wf retro reviewed"]
+  }
+}

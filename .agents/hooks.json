@@ -1,0 +1,11 @@
+{
+  "retro-session-index": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "../scripts/retro.py",
+        "timeout": 5
+      }
+    ]
+  }
+}

@@ -1,0 +1,29 @@
+# OS / Editor
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+
+# Secrets & local overrides (Home Repo must never commit secrets)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.local.md
+
+# Temporary / runtime logs & local build copies
+*.log
+tmp/
+__pycache__/
+*.p12
+
+# 本机状态与工作空间运行产物
+/.local/
+work/*/env/**/logs/
+work/*/env/**/core-copy/
+
+# 私人与业务 Work 数据（公开框架仓永不追踪，各自挂载私有仓或本地维护）
+/work/*
+!/work/.gitkeep

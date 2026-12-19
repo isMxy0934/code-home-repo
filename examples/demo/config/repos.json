@@ -1,0 +1,31 @@
+{
+  "baseDir": "__HOME_ROOT__/examples/demo/repos",
+  "worktreeBaseDir": "__HOME_ROOT__/tmp/demo-worktrees",
+  "branchPolicy": {
+    "style": "kebab-case",
+    "disallowedPrefixes": [],
+    "quickDeployPrefix": "dev/"
+  },
+  "repos": [
+    {
+      "alias": "backend",
+      "name": "demo-backend",
+      "mode": "reference",
+      "path": "__HOME_ROOT__/examples/demo/repos/demo-backend",
+      "remote": "https://github.com/example/demo-backend.git",
+      "defaultBranch": "main",
+      "stack": "Python",
+      "contextFiles": []
+    },
+    {
+      "alias": "admin",
+      "name": "demo-admin",
+      "mode": "reference",
+      "path": "__HOME_ROOT__/examples/demo/repos/demo-admin",
+      "remote": "https://github.com/example/demo-admin.git",
+      "defaultBranch": "main",
+      "stack": "TypeScript",
+      "contextFiles": []
+    }
+  ]
+}
