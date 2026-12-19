@@ -113,7 +113,8 @@ class PublicAPI(unittest.TestCase):
             self.assertTrue(self.commands[cmd]._option_string_actions["--rev"].required, cmd)
 
     def test_agent_instructions_only_reference_live_commands(self):
-        files = [ROOT / "AGENTS.md", ROOT / "README.md", ROOT / ".agents/rules/core-workflow.md",
+        files = [ROOT / "AGENTS.md", ROOT / "README.md", ROOT / "docs/workflow.md",
+                 ROOT / ".agents/rules/core-workflow.md",
                  *sorted((ROOT / ".agents/skills").glob("*/SKILL.md")),
                  *sorted((ROOT / "work").glob("*/env/*/verification/*/SKILL.md"))]
         top_flags = set(self.cli._option_string_actions) | {"--help"}
