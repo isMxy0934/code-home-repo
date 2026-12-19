@@ -41,10 +41,6 @@
     html { scroll-behavior: smooth; background: var(--cream); color: var(--ink); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
     body {
       background-color: var(--cream);
-      background-image:
-        linear-gradient(to right, rgba(16, 36, 33, 0.032) 1px, transparent 1px),
-        linear-gradient(to bottom, rgba(16, 36, 33, 0.032) 1px, transparent 1px);
-      background-size: 40px 40px;
       min-height: 100vh;
       line-height: 1.65;
       overflow-x: hidden;
@@ -54,133 +50,150 @@
 
     .container { max-width: var(--max-w); margin: 0 auto; padding: 0 28px; }
 
-    /* Brand Starburst Mark (video signature) */
+    /* Brand Starburst Mark */
     .brand-star { display: inline-block; flex-shrink: 0; }
 
-    /* Top Nav (Apple frosted glass) */
+    /* Top Nav (Minimal Apple frosted bar) */
     header {
       position: sticky; top: 0; z-index: 50;
-      background: rgba(247, 244, 237, 0.82);
+      background: rgba(247, 244, 237, 0.86);
       backdrop-filter: saturate(180%) blur(20px);
       -webkit-backdrop-filter: saturate(180%) blur(20px);
-      border-bottom: 1px solid var(--border);
+      border-bottom: 1px solid rgba(16, 36, 33, 0.06);
     }
     .nav-inner {
-      height: 62px; display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      height: 54px; display: flex; align-items: center; justify-content: space-between; gap: 16px;
     }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; letter-spacing: -0.025em; color: var(--ink); }
-    .nav-links { display: flex; align-items: center; gap: 28px; font-size: 14px; font-weight: 500; color: var(--ink-soft); }
+    .brand { display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 15px; letter-spacing: -0.025em; color: var(--ink); }
+    .nav-links { display: flex; align-items: center; gap: 28px; font-size: 13.5px; font-weight: 500; color: var(--ink-soft); }
     .nav-links a:hover { color: var(--ink); transition: color 0.15s; }
-    .nav-actions { display: flex; align-items: center; gap: 10px; }
+    .nav-actions { display: flex; align-items: center; gap: 16px; }
     .lang-toggle {
-      display: inline-flex; border: 1px solid var(--border-strong); border-radius: 999px; padding: 2px;
-      background: rgba(255, 255, 255, 0.72); font-size: 12px;
+      display: inline-flex; border: 1px solid var(--border); border-radius: 999px; padding: 2px;
+      background: rgba(255, 255, 255, 0.65); font-size: 11.5px;
     }
     .lang-toggle button {
-      padding: 4px 11px; border-radius: 999px; color: var(--ink-soft); font-weight: 500; transition: all 0.15s;
+      padding: 3px 10px; border-radius: 999px; color: var(--ink-soft); font-weight: 500; transition: all 0.15s;
     }
     .lang-toggle button.active { background: var(--ink); color: var(--white); }
 
     .btn-primary {
-      font-size: 14.5px; font-weight: 600; padding: 13px 24px; border-radius: 999px;
+      font-size: 14.5px; font-weight: 600; padding: 12px 24px; border-radius: 999px;
       background: var(--ink); color: var(--white); transition: all 0.2s ease;
       display: inline-flex; align-items: center; gap: 8px;
-      box-shadow: 0 6px 20px rgba(16, 36, 33, 0.16);
     }
-    .btn-primary:hover { transform: translateY(-1px); background: #193632; box-shadow: 0 10px 26px rgba(16, 36, 33, 0.22); }
+    .btn-primary:hover { transform: translateY(-1px); background: #193632; box-shadow: 0 10px 24px rgba(16, 36, 33, 0.16); }
     .btn-secondary {
-      font-size: 14.5px; font-weight: 600; padding: 13px 24px; border-radius: 999px;
-      background: var(--white); color: var(--ink); border: 1px solid var(--border-strong);
+      font-size: 14.5px; font-weight: 500; padding: 12px 22px; border-radius: 999px;
+      background: rgba(255, 255, 255, 0.8); color: var(--ink); border: 1px solid var(--border-strong);
       transition: all 0.2s ease; display: inline-flex; align-items: center; gap: 8px;
-      box-shadow: var(--shadow-sm);
     }
-    .btn-secondary:hover { transform: translateY(-1px); border-color: rgba(16, 36, 33, 0.3); }
-    .btn-nav {
-      font-size: 13px; font-weight: 500; padding: 7px 14px; border-radius: 999px;
-      border: 1px solid var(--border-strong); background: var(--white); color: var(--ink);
-      transition: all 0.15s;
+    .btn-secondary:hover { transform: translateY(-1px); background: var(--white); border-color: rgba(16, 36, 33, 0.28); }
+    .nav-gh {
+      font-size: 13.5px; font-weight: 500; color: var(--ink-soft); transition: color 0.15s;
     }
-    .btn-nav:hover { background: var(--ink); color: var(--white); border-color: var(--ink); }
+    .nav-gh:hover { color: var(--ink); }
 
     /* Sections */
-    section { padding: 104px 0; }
-    .section-header { max-width: 720px; margin-bottom: 48px; }
+    section { padding: 88px 0; }
+    .section-header { max-width: 680px; margin-bottom: 40px; }
     .section-header.centered { margin-left: auto; margin-right: auto; text-align: center; }
     .eyebrow {
-      display: inline-flex; align-items: center; gap: 8px;
-      font-family: var(--font-mono); font-size: 12px; font-weight: 600;
-      letter-spacing: 0.06em; text-transform: uppercase; color: var(--green);
-      margin-bottom: 14px;
+      display: inline-block;
+      font-family: var(--font-mono); font-size: 11.5px; font-weight: 600;
+      letter-spacing: 0.08em; text-transform: uppercase; color: var(--green);
+      margin-bottom: 12px;
     }
     .eyebrow.orange { color: var(--orange); }
     h2 {
-      font-size: clamp(30px, 4.2vw, 46px); font-weight: 700; letter-spacing: -0.035em;
-      line-height: 1.12; color: var(--ink); margin-bottom: 16px;
+      font-size: clamp(28px, 3.8vw, 42px); font-weight: 700; letter-spacing: -0.035em;
+      line-height: 1.14; color: var(--ink); margin-bottom: 14px;
     }
-    .section-desc { font-size: 17px; color: var(--ink-soft); line-height: 1.7; }
+    .section-desc { font-size: 16px; color: var(--ink-soft); line-height: 1.7; }
 
-    /* ACT 1: HERO (Apple clean centered layout matching video opening & closing frames) */
+    /* ACT 1: MINIMAL APPLE HERO + EMBEDDED FILM STAGE */
     .hero {
-      padding: 96px 0 88px; text-align: center;
-      position: relative;
+      padding: 68px 0 40px; text-align: center;
     }
-    .hero-star-wrap {
-      width: 64px; height: 64px; margin: 0 auto 28px;
-      display: grid; place-items: center;
-      border-radius: 20px; background: var(--white);
-      border: 1px solid var(--border); box-shadow: var(--shadow-md);
+    .hero-kicker {
+      font-family: var(--font-mono); font-size: 13px; font-weight: 500;
+      letter-spacing: 0.01em; color: var(--ink-muted); margin-bottom: 14px;
     }
-    .hero-pill {
-      display: inline-flex; align-items: center; gap: 8px;
-      padding: 6px 14px; border-radius: 999px;
-      background: var(--white); border: 1px solid var(--border);
-      font-size: 13px; font-weight: 500; color: var(--ink-soft);
-      margin-bottom: 24px; box-shadow: var(--shadow-sm);
-    }
-    .hero-pill-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--orange); }
     h1 {
-      font-size: clamp(40px, 5.8vw, 68px); font-weight: 800; letter-spacing: -0.045em;
-      line-height: 1.05; color: var(--ink); margin-bottom: 18px;
+      font-size: clamp(36px, 5.2vw, 60px); font-weight: 800; letter-spacing: -0.04em;
+      line-height: 1.1; color: var(--ink); margin-bottom: 16px;
     }
-    .hero-statement-1 {
-      font-size: clamp(22px, 3vw, 32px); font-weight: 700; letter-spacing: -0.025em;
-      color: var(--ink); margin-bottom: 10px;
+    h1 .accent-green { color: var(--green); }
+    .hero-sub {
+      font-size: clamp(17px, 2.1vw, 21px); font-weight: 500; letter-spacing: -0.015em;
+      color: var(--ink-soft); max-width: 640px; margin: 0 auto 30px; line-height: 1.5;
     }
-    .hero-statement-1 .accent-green { color: var(--green); }
-    .hero-statement-2 {
-      display: inline-block;
-      font-size: clamp(16px, 2vw, 20px); font-weight: 600; letter-spacing: -0.015em;
-      color: var(--ink); background: var(--mint-bg);
-      padding: 8px 20px; border-radius: 999px;
-      margin: 8px 0 24px;
-    }
-    .hero-lead {
-      font-size: 16.5px; color: var(--ink-soft); max-width: 660px; margin: 0 auto 36px; line-height: 1.75;
-    }
-    .hero-cta { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-bottom: 36px; }
+    .hero-cta { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-bottom: 48px; }
 
-    /* Video-signature dark pine CLI capsule bar */
-    .cli-capsule {
-      max-width: 660px; margin: 0 auto;
-      background: var(--pine); color: var(--white);
-      border-radius: 16px; padding: 14px 18px 14px 22px;
-      display: flex; align-items: center; justify-content: space-between; gap: 14px;
-      font-family: var(--font-mono); font-size: 13.5px;
-      box-shadow: var(--shadow-lg);
+    /* Cinema Stage (16:9 Product Film directly under Hero) */
+    .film-shell {
+      max-width: 980px; margin: 0 auto; text-align: left;
     }
-    .cli-capsule-cmd { display: flex; align-items: center; gap: 10px; overflow-x: auto; white-space: nowrap; }
-    .cli-capsule-cmd .prompt { color: var(--amber); font-weight: 700; }
-    .cli-capsule-btn {
-      width: 32px; height: 32px; border-radius: 50%; flex-shrink: 0;
-      background: var(--mint); color: var(--pine);
-      display: grid; place-items: center; font-size: 13px; font-weight: 700;
-      transition: transform 0.15s;
+    .film-frame {
+      position: relative; aspect-ratio: 16 / 9;
+      border-radius: 22px; overflow: hidden;
+      background: var(--pine);
+      border: 1px solid rgba(16, 36, 33, 0.1);
+      box-shadow: 0 28px 72px rgba(16, 36, 33, 0.13);
     }
-    .cli-capsule-btn:hover { transform: scale(1.08); }
-    .hero-meta {
-      margin-top: 22px; display: flex; flex-wrap: wrap; justify-content: center; gap: 20px;
-      font-size: 12.5px; color: var(--ink-muted); font-family: var(--font-mono);
+    .film-frame video {
+      width: 100%; height: 100%; display: block; object-fit: cover; background: var(--pine);
     }
+    .film-overlay {
+      position: absolute; inset: 0;
+      display: flex; align-items: center; justify-content: center;
+      background: linear-gradient(180deg, rgba(16, 35, 32, 0.04) 0%, rgba(16, 35, 32, 0.24) 100%);
+      cursor: pointer; transition: opacity 0.28s ease;
+    }
+    .film-overlay.hidden { opacity: 0; pointer-events: none; }
+    .film-play-btn {
+      width: 76px; height: 76px; border-radius: 50%;
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+      color: var(--ink);
+      display: grid; place-items: center;
+      box-shadow: 0 14px 40px rgba(16, 35, 32, 0.28);
+      transition: transform 0.2s ease, background 0.2s ease;
+    }
+    .film-overlay:hover .film-play-btn { transform: scale(1.07); background: var(--white); }
+    .film-play-btn svg { width: 26px; height: 26px; margin-left: 3px; fill: currentColor; }
+    .film-badge {
+      position: absolute; right: 18px; bottom: 16px;
+      font-family: var(--font-mono); font-size: 12px; font-weight: 600;
+      padding: 5px 12px; border-radius: 999px;
+      background: rgba(16, 35, 32, 0.72); color: var(--white);
+      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    }
+    .film-bar {
+      margin-top: 16px;
+      display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+    }
+    .film-chapters { display: flex; flex-wrap: wrap; gap: 6px; }
+    .chapter-btn {
+      font-size: 12.5px; font-weight: 500;
+      padding: 6px 12px; border-radius: 999px;
+      background: transparent; color: var(--ink-soft);
+      border: 1px solid transparent; transition: all 0.16s ease;
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    .chapter-btn:hover { background: rgba(255, 255, 255, 0.75); color: var(--ink); border-color: var(--border); }
+    .chapter-btn.active { background: var(--white); color: var(--ink); font-weight: 600; border-color: var(--border-strong); box-shadow: var(--shadow-sm); }
+    .chapter-time { font-family: var(--font-mono); font-size: 11px; color: var(--ink-muted); }
+    .chapter-btn.active .chapter-time { color: var(--orange); }
+    .quality-toggle {
+      display: inline-flex; align-items: center; padding: 2px; border-radius: 999px;
+      background: rgba(255, 255, 255, 0.7); border: 1px solid var(--border);
+      font-family: var(--font-mono); font-size: 11.5px; flex-shrink: 0;
+    }
+    .quality-toggle button {
+      padding: 4px 10px; border-radius: 999px; color: var(--ink-muted); font-weight: 600; transition: all 0.15s;
+    }
+    .quality-toggle button.active { background: var(--ink); color: var(--white); }
 
     /* ACT 2: MEANWHILE (Parallel Worlds — Warm Cream Human World + Deep Pine AI World + Orange Decision Bridge) */
     .meanwhile-stage {
@@ -539,8 +552,11 @@
     }
     @media (max-width: 600px) {
       .step-list { grid-template-columns: 1fr; }
-      section { padding: 72px 0; }
-      .hero { padding: 68px 0 64px; }
+      section { padding: 64px 0; }
+      .hero { padding: 48px 0 32px; }
+      .film-frame { border-radius: 14px; }
+      .film-play-btn { width: 58px; height: 58px; }
+      .film-play-btn svg { width: 20px; height: 20px; }
     }
   </style>
 </head>
@@ -558,59 +574,56 @@
   <header>
     <div class="container nav-inner">
       <a class="brand" href="#top">
-        <svg class="brand-star" width="24" height="24" style="color: var(--cream)"><use href="#star-mark"/></svg>
+        <svg class="brand-star" width="22" height="22" style="color: var(--cream)"><use href="#star-mark"/></svg>
         <span>Code Home Repo</span>
       </a>
       <nav class="nav-links">
+        <a href="#film" data-i18n="nav.film">产品短片</a>
         <a href="#meanwhile" data-i18n="nav.meanwhile">与此同时</a>
-        <a href="#capabilities" data-i18n="nav.capabilities">五大能力</a>
-        <a href="#workbench" data-i18n="nav.workbench">交互演示</a>
-        <a href="#onboarding" data-i18n="nav.onboarding">5 分钟接入</a>
+        <a href="#capabilities" data-i18n="nav.capabilities">核心能力</a>
+        <a href="#onboarding" data-i18n="nav.onboarding">开始使用</a>
       </nav>
       <div class="nav-actions">
         <div class="lang-toggle" role="group" aria-label="Language switch">
-          <button id="lang-zh" class="active" type="button">中文</button>
+          <button id="lang-zh" class="active" type="button">中</button>
           <button id="lang-en" type="button">EN</button>
         </div>
-        <a class="btn-nav" href="https://github.com/isMxy0934/code-home-repo" target="_blank" rel="noopener">GitHub ↗</a>
+        <a class="nav-gh" href="https://github.com/isMxy0934/code-home-repo" target="_blank" rel="noopener">GitHub ↗</a>
       </div>
     </div>
   </header>
 
   <main id="top">
-    <!-- ACT 1: HERO -->
+    <!-- ACT 1: MINIMAL HERO + EMBEDDED FILM -->
     <section class="hero">
       <div class="container">
-        <div class="hero-star-wrap">
-          <svg class="brand-star" width="38" height="38" style="color: var(--white)"><use href="#star-mark"/></svg>
-        </div>
-        <div class="hero-pill">
-          <span class="hero-pill-dot"></span>
-          <span data-i18n="hero.pill">面向 AI 编程的本地优先研发工作流系统 · Local-First</span>
-        </div>
-        <h1 data-i18n="hero.h1">Your agents change.<br/>Your workflow stays.</h1>
-        <div class="hero-statement-1" data-i18n="hero.s1">AI 可以换，<span class="accent-green">工程体系一直在。</span></div>
-        <div class="hero-statement-2" data-i18n="hero.s2">让 AI 自主推进研发，让人始终掌握决策权。</div>
-        <p class="hero-lead" data-i18n="hero.lead">
-          一套独立于具体 AI 编程工具的本地研发工作流。统一沉淀你的项目上下文、任务状态、工程方法、交付标准与复盘经验——让不同的 AI Agent 接手同一项工作，按一致标准推进，而关键决策始终掌握在你手中。
-        </p>
+        <div class="hero-kicker" data-i18n="hero.kicker">Your agents change. Your workflow stays.</div>
+        <h1 data-i18n="hero.h1">AI 可以换，<span class="accent-green">工程体系一直在。</span></h1>
+        <p class="hero-sub" data-i18n="hero.sub">让 AI 自主推进研发，让人始终掌握决策权。</p>
         <div class="hero-cta">
           <button id="hero-play-btn" class="btn-primary" type="button">
-            <span>▶</span><span data-i18n="hero.ctaPlay">体验「与此同时」平行演示</span>
+            <span>▶</span><span data-i18n="hero.ctaPlay">观看 3 分钟短片</span>
           </button>
-          <a class="btn-secondary" href="#onboarding" data-i18n="hero.ctaStart">5 分钟接入项目</a>
+          <a class="btn-secondary" href="#onboarding" data-i18n="hero.ctaStart">5 分钟接入</a>
         </div>
-        <div class="cli-capsule">
-          <div class="cli-capsule-cmd">
-            <span class="prompt">$</span>
-            <span id="hero-cmd-text">git clone https://github.com/isMxy0934/code-home-repo.git &amp;&amp; cd code-home-repo &amp;&amp; ./wf demo</span>
+
+        <div class="film-shell" id="film">
+          <div class="film-frame">
+            <video id="product-film" playsinline preload="metadata" poster="./media/poster.jpg"></video>
+            <div class="film-overlay" id="film-overlay" role="button" tabindex="0" aria-label="Play product film">
+              <div class="film-play-btn">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.14v14l11-7-11-7z"/></svg>
+              </div>
+              <span class="film-badge" id="film-badge">03:15 · 1080p60</span>
+            </div>
           </div>
-          <button id="hero-copy-btn" class="cli-capsule-btn" type="button" title="Copy command">✓</button>
-        </div>
-        <div class="hero-meta">
-          <span data-i18n="hero.meta1">Python 3.10+ 标准库 · Git</span>
-          <span data-i18n="hero.meta2">Agent-agnostic · 工具无关</span>
-          <span data-i18n="hero.meta3">常驻规则 &lt; 60 行 · MIT License</span>
+          <div class="film-bar">
+            <div class="film-chapters" id="film-chapters"></div>
+            <div class="quality-toggle" role="group" aria-label="Video quality">
+              <button id="q-1080" class="active" type="button">1080p</button>
+              <button id="q-720" type="button">720p</button>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -884,9 +897,7 @@
     <!-- CLOSING STATEMENT -->
     <section class="closing">
       <div class="container">
-        <div class="hero-star-wrap" style="margin-bottom: 22px;">
-          <svg class="brand-star" width="34" height="34" style="color: var(--white)"><use href="#star-mark"/></svg>
-        </div>
+        <svg class="brand-star" width="32" height="32" style="color: var(--cream); margin-bottom: 18px;"><use href="#star-mark"/></svg>
         <h2 data-i18n="close.h2">让 AI 自主推进研发，让人始终掌握决策权。</h2>
         <div class="closing-sub" data-i18n="close.sub">AI 可以换，工程体系一直在。 · Your agents change. Your workflow stays.</div>
         <div class="hero-cta" style="margin-bottom: 0;">
@@ -911,20 +922,15 @@
   <script>
     const I18N = {
       zh: {
+        "nav.film": "产品短片",
         "nav.meanwhile": "与此同时",
-        "nav.capabilities": "五大能力",
-        "nav.workbench": "交互演示",
-        "nav.onboarding": "5 分钟接入",
-        "hero.pill": "面向 AI 编程的本地优先研发工作流系统 · Local-First",
-        "hero.h1": "Your agents change.<br/>Your workflow stays.",
-        "hero.s1": "AI 可以换，<span class=\"accent-green\">工程体系一直在。</span>",
-        "hero.s2": "让 AI 自主推进研发，让人始终掌握决策权。",
-        "hero.lead": "一套独立于具体 AI 编程工具的本地研发工作流。统一沉淀你的项目上下文、任务状态、工程方法、交付标准与复盘经验——让不同的 AI Agent 接手同一项工作，按一致标准推进，而关键决策始终掌握在你手中。",
-        "hero.ctaPlay": "体验「与此同时」平行演示",
-        "hero.ctaStart": "5 分钟接入项目",
-        "hero.meta1": "Python 3.10+ 标准库 · Git",
-        "hero.meta2": "Agent-agnostic · 工具无关",
-        "hero.meta3": "常驻规则 < 60 行 · MIT License",
+        "nav.capabilities": "核心能力",
+        "nav.onboarding": "开始使用",
+        "hero.kicker": "Your agents change. Your workflow stays.",
+        "hero.h1": "AI 可以换，<span class=\"accent-green\">工程体系一直在。</span>",
+        "hero.sub": "让 AI 自主推进研发，让人始终掌握决策权。",
+        "hero.ctaPlay": "观看 3 分钟短片",
+        "hero.ctaStart": "5 分钟接入",
         "mw.eyebrow": "MEANWHILE · 与此同时",
         "mw.title": "两个平行世界，只在决策时交汇",
         "mw.desc": "你不需要盯着 AI 走完每一个步骤。当目标、规则与交付标准明确，研发在后台持续推进——哪怕中途换了 Agent 或测试报红自修，都不打扰你；只有在需要人做决定的时刻，橙色连线才会接通。",
@@ -972,20 +978,15 @@
         "footer.docs": "CLI 文档",
       },
       en: {
+        "nav.film": "Film",
         "nav.meanwhile": "Meanwhile",
-        "nav.capabilities": "5 Capabilities",
-        "nav.workbench": "Interactive Demo",
-        "nav.onboarding": "5-Min Setup",
-        "hero.pill": "A Local-First Engineering Workflow System for AI Coding",
-        "hero.h1": "Your agents change.<br/>Your workflow stays.",
-        "hero.s1": "Switch any AI tool. <span class=\"accent-green\">Keep your engineering system.</span>",
-        "hero.s2": "Let AI drive the workflow. Keep humans in control of every decision.",
-        "hero.lead": "A lightweight, agent-agnostic local workflow repository. Persist your project context, task continuity, execution skills, verification standards, and retro locally — so any coding agent can pick up the work while you stay in charge of key decisions.",
-        "hero.ctaPlay": "Watch the 'Meanwhile' Demo",
-        "hero.ctaStart": "Set Up in 5 Minutes",
-        "hero.meta1": "Python 3.10+ stdlib · Git",
-        "hero.meta2": "Agent-agnostic · Tool-neutral",
-        "hero.meta3": "< 60 Rule Lines · MIT License",
+        "nav.capabilities": "Capabilities",
+        "nav.onboarding": "Get Started",
+        "hero.kicker": "Local-First Engineering Workflow for AI Coding",
+        "hero.h1": "Your agents change.<br/><span class=\"accent-green\">Your workflow stays.</span>",
+        "hero.sub": "Let AI drive the workflow. Keep humans in control of every decision.",
+        "hero.ctaPlay": "Watch 3-Min Film",
+        "hero.ctaStart": "Set Up in 5 Min",
         "mw.eyebrow": "MEANWHILE · TWO PARALLEL WORLDS",
         "mw.title": "Two worlds. Connected only when decisions matter.",
         "mw.desc": "You don't have to babysit every step. Once goals, rules, and verification criteria are set, AI moves engineering forward in the background — even across tool switches and self-healed test failures. The orange bridge lights up only when human judgment is needed.",
@@ -1534,13 +1535,132 @@
       ],
     };
 
+    const FILM_SOURCES = {
+      "1080": [
+        "./media/code-home-repo.mp4",
+        "https://github.com/isMxy0934/code-home-repo/releases/download/media-v1/Code-Home-Repo.mp4",
+      ],
+      "720": [
+        "./media/code-home-repo-720p.mp4",
+        "https://github.com/isMxy0934/code-home-repo/releases/download/media-v1/Code-Home-Repo-720p.mp4",
+      ],
+    };
+
+    const FILM_CHAPTERS = {
+      zh: [
+        { t: 0, label: "认识它" },
+        { t: 28.75, label: "五大能力" },
+        { t: 57.5, label: "平行上午" },
+        { t: 118.75, label: "一杯咖啡" },
+        { t: 143.75, label: "审查签收" },
+        { t: 173.75, label: "总结" },
+      ],
+      en: [
+        { t: 0, label: "Intro" },
+        { t: 28.75, label: "5 Pillars" },
+        { t: 57.5, label: "A Morning" },
+        { t: 118.75, label: "Coffee & Fix" },
+        { t: 143.75, label: "Sign-off" },
+        { t: 173.75, label: "Closing" },
+      ],
+    };
+
     let lang = "zh";
+    let filmQuality = "1080";
+    let filmFallbackIdx = 0;
     let mwIdx = 4; // Start on the iconic 10:00 coffee vs gate-block moment or 0 when autoplaying
     let mwTimer = null;
     let scenarioIdx = 0;
     let stepIdx = 0;
     let wbTimer = null;
     let topo = "fullstack";
+
+    function fmtTime(sec) {
+      const s = Math.floor(sec);
+      return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+    }
+
+    const filmEl = document.getElementById("product-film");
+    const filmOverlay = document.getElementById("film-overlay");
+
+    function loadFilmSource(quality, fallbackIdx, seekTo, autoPlay) {
+      filmQuality = quality;
+      filmFallbackIdx = fallbackIdx;
+      document.getElementById("q-1080").classList.toggle("active", quality === "1080");
+      document.getElementById("q-720").classList.toggle("active", quality === "720");
+      document.getElementById("film-badge").textContent = quality === "1080" ? "03:15 · 1080p60" : "03:15 · 720p";
+
+      const url = FILM_SOURCES[quality][fallbackIdx];
+      filmEl.src = url;
+      filmEl.load();
+      const applySeekAndPlay = () => {
+        if (seekTo > 0) {
+          try { filmEl.currentTime = seekTo; } catch (_) {}
+        }
+        if (autoPlay) {
+          filmOverlay.classList.add("hidden");
+          filmEl.play().catch(() => {});
+        }
+      };
+      if (seekTo > 0 || autoPlay) {
+        filmEl.addEventListener("loadedmetadata", applySeekAndPlay, { once: true });
+      }
+    }
+
+    filmEl.addEventListener("error", () => {
+      const list = FILM_SOURCES[filmQuality];
+      if (filmFallbackIdx + 1 < list.length) {
+        const resumeAt = filmEl.currentTime || 0;
+        const wasPlaying = !filmEl.paused || filmOverlay.classList.contains("hidden");
+        loadFilmSource(filmQuality, filmFallbackIdx + 1, resumeAt, wasPlaying);
+      }
+    });
+
+    filmEl.addEventListener("play", () => {
+      filmEl.controls = true;
+      filmOverlay.classList.add("hidden");
+    });
+
+    function startFilmAt(sec) {
+      filmEl.controls = true;
+      filmOverlay.classList.add("hidden");
+      if (filmEl.readyState >= 1) {
+        filmEl.currentTime = sec;
+        filmEl.play().catch(() => {});
+      } else {
+        loadFilmSource(filmQuality, filmFallbackIdx, sec, true);
+      }
+    }
+
+    function renderFilmChapters() {
+      const chapters = FILM_CHAPTERS[lang];
+      const curT = filmEl.currentTime || 0;
+      let activeIdx = 0;
+      for (let i = 0; i < chapters.length; i++) {
+        if (curT + 0.5 >= chapters[i].t) activeIdx = i;
+      }
+      const wrap = document.getElementById("film-chapters");
+      wrap.innerHTML = chapters.map((c, idx) => `
+        <button class="chapter-btn ${idx === activeIdx ? "active" : ""}" data-seek="${c.t}" type="button">
+          <span class="chapter-time">${fmtTime(c.t)}</span><span>${c.label}</span>
+        </button>
+      `).join("");
+      wrap.querySelectorAll(".chapter-btn").forEach((btn) => {
+        btn.addEventListener("click", () => startFilmAt(Number(btn.getAttribute("data-seek"))));
+      });
+    }
+
+    filmEl.addEventListener("timeupdate", () => {
+      const chapters = FILM_CHAPTERS[lang];
+      const curT = filmEl.currentTime || 0;
+      let activeIdx = 0;
+      for (let i = 0; i < chapters.length; i++) {
+        if (curT + 0.5 >= chapters[i].t) activeIdx = i;
+      }
+      document.querySelectorAll("#film-chapters .chapter-btn").forEach((btn, i) => {
+        btn.classList.toggle("active", i === activeIdx);
+      });
+    });
 
     function sanitizeWorkName(raw) {
       const cleaned = (raw || "").trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
@@ -1555,6 +1675,7 @@
         const key = el.getAttribute("data-i18n");
         if (I18N[lang][key] !== undefined) el.innerHTML = I18N[lang][key];
       });
+      renderFilmChapters();
       renderMeanwhile();
       renderRoles();
       renderScenarioTabs();
@@ -1759,14 +1880,21 @@
     /* Events */
     document.getElementById("lang-zh").addEventListener("click", () => { lang = "zh"; applyTranslations(); });
     document.getElementById("lang-en").addEventListener("click", () => { lang = "en"; applyTranslations(); });
-    document.getElementById("hero-copy-btn").addEventListener("click", () => {
-      copyRaw(document.getElementById("hero-cmd-text").textContent, document.getElementById("hero-copy-btn"), "✓", "★");
-    });
     document.getElementById("hero-play-btn").addEventListener("click", () => {
-      document.getElementById("meanwhile").scrollIntoView({ behavior: "smooth" });
-      mwIdx = 0;
-      renderMeanwhile();
-      startMwAutoplay();
+      document.getElementById("film").scrollIntoView({ behavior: "smooth", block: "center" });
+      startFilmAt(filmEl.currentTime || 0);
+    });
+    filmOverlay.addEventListener("click", () => startFilmAt(0));
+    filmOverlay.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); startFilmAt(0); }
+    });
+    document.getElementById("q-1080").addEventListener("click", () => {
+      if (filmQuality === "1080") return;
+      loadFilmSource("1080", 0, filmEl.currentTime || 0, !filmEl.paused);
+    });
+    document.getElementById("q-720").addEventListener("click", () => {
+      if (filmQuality === "720") return;
+      loadFilmSource("720", 0, filmEl.currentTime || 0, !filmEl.paused);
     });
     document.getElementById("mw-prev").addEventListener("click", () => {
       stopMwAutoplay();
@@ -1795,7 +1923,8 @@
       copyRaw(document.getElementById("gen-cli").textContent, document.getElementById("copy-cli"), I18N[lang]["ob.copy"], I18N[lang]["ob.copied"]);
     });
     document.addEventListener("keydown", (e) => {
-      if (document.activeElement && document.activeElement.tagName === "INPUT") return;
+      const tag = document.activeElement && document.activeElement.tagName;
+      if (tag === "INPUT" || tag === "VIDEO") return;
       if (e.key === "ArrowLeft") { stopWbAutoplay(); if (stepIdx > 0) { stepIdx--; renderWorkbench(); } }
       if (e.key === "ArrowRight") {
         stopWbAutoplay();
@@ -1806,6 +1935,7 @@
 
     /* Init */
     mwIdx = 0;
+    loadFilmSource("1080", 0, 0, false);
     applyTranslations();
     startMwAutoplay();
   </script>
