@@ -30,7 +30,7 @@ class BootstrapTests(unittest.TestCase):
         self.base = Path(tmp.name).resolve()
         self.root = self.base / "clean-home"
         self.root.mkdir()
-        for item in ("AGENTS.md", "README.md", ".gitignore", "wf", ".agents", "docs", "examples", "scripts"):
+        for item in ("AGENTS.md", "README.md", ".gitignore", "wf", ".agents", "docs", "examples", "scripts", "site"):
             src = ROOT / item
             if src.is_dir():
                 shutil.copytree(src, self.root / item, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))

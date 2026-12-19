@@ -1,24 +1,116 @@
-# Home Repo
+# Code Home Repo
 
-面向软件研发（Coding）的个人多仓库多 Agent 工程中枢。
+> **One developer. A whole engineering team.**
+>
+> 一个人，也能拥有一支工程团队。
 
-把多仓库上下文、隔离开发、独立盲审、确定性测试门禁、真实验收与复盘自进化收敛到一个轻量、本地自托管的仓库里——让 AI Agent 用更少的工具调用、更少的上下文和更少的人工救场，交付更可信的代码。
+面向软件研发（Coding）的轻量、本地自托管多仓库多 Agent 工程中枢。让你的 AI Agent 从需求澄清、跨仓并行开发、独立代码盲审、确定性测试门禁，到真实验收与持续复盘，遵循一套可信赖的工程工作流。
 
----
-
-## 为什么做 Home Repo
-
-多仓库 + 多 Agent 并行开发时，最常见的三个失控点：
-
-1. **上下文分散**：跨仓路径、分支规范、环境启动、工具防踩坑散落在各处，换个新会话就要重新解释一遍。
-2. **缺少确定性刹车**：单靠 Prompt 约束，Agent 容易跳测试、自写自评、拿错版本当通过，甚至越权推送。
-3. **经验留不下来**：同类环境报错和流程卡点反复出现，改了规则又不知道到底是提效还是变重。
-
-Home Repo 的解法很克制：**常驻规则压到极薄（≤ 90 行）**，把工程方法放进按需加载的 Skills，把状态、校验和权限边界交给确定性 CLI（`./wf`），把高频卡点持续下沉到脚本与自动化测试。
+- **在线交互演示（中 / EN）**：[https://ismxy0934.github.io/code-home-repo/](https://ismxy0934.github.io/code-home-repo/)（本地可直接打开 [site/index.html](site/index.html)）
+- **核心能力文档与 CLI 契约**：[docs/workflow.md](docs/workflow.md)
 
 ---
 
-## 整体架构：它如何工作
+## 为什么需要 Home Repo？（使用前后对比）
+
+| 普通 AI 辅助开发 | 使用 Home Repo |
+| --- | --- |
+| 每次开新会话都要重新解释仓库路径、规范和启动方式 | 自动按 Work（工作空间）加载多仓上下文与专属规则 |
+| 多个需求挤在同一分支互相污染 | 强制独立 Worktree 隔离开发，多任务并行互不干扰 |
+| AI 自己写代码、自己说“改好了” | 独立无上下文子 Agent 盲审，禁止自写自评 |
+| 忘记跑测试、拿旧结果或跳测蒙混过关 | 确定性 Gate 门禁：洁净工作树 + 实跑通过 > 0 + 精确 SHA 推送 |
+| 同类报错和协作卡点反复出现 | 被动脱敏遥测 + `wf-retro` 持续复盘并下沉为确定性脚本 |
+
+---
+
+## 5 分钟零基础上手（不需要背命令）
+
+**前置环境**：macOS / Linux，Python 3.10+，Git。兼容任意支持读取仓库内 `AGENTS.md` 与 Skills 的 AI 编程工具。
+
+### 第 1 步：下载仓库并打开 AI 工具
+
+```sh
+git clone https://github.com/isMxy0934/code-home-repo.git
+cd code-home-repo
+```
+
+在 `code-home-repo` **根目录**打开你常用的 AI 编程工具（工具会自动加载根目录 [AGENTS.md](AGENTS.md) 与 `.agents/skills/`）。
+
+> **多目录工作区提示**：如果你使用的 AI 编程工具开启了目录沙箱限制，建议顺手把你业务代码仓库的父目录（或主力业务仓）一并加入工作区，方便 AI 跨仓读写。
+
+### 第 2 步：把这句话发给 AI，让它带你初始化
+
+复制下面这段开场白直接发送给 AI（会自动触发 [`wf-onboarding`](.agents/skills/wf-onboarding/SKILL.md) 引导技能）：
+
+```text
+我是第一次使用 Home Repo，请阅读项目说明，带我完成初始化。
+先了解我的项目结构和开发习惯，帮我确认 Work（工作空间）名称、需要接入的仓库路径及读写权限，再调用 ./wf init 生成配置并验证生效。
+```
+
+AI 会通过自然语言逐步向你确认：
+1. 你要为哪个公司 / 产品域 / 个人副业建立 **Work（多仓工作空间）**；
+2. 这个空间下有哪些本地代码仓库（如后端、后台、前端、移动端）；
+3. 哪些仓允许修改（`active` 主力仓），哪些仓只读参考（`reference`）。
+
+*（如果你习惯命令行，也可以先运行 `./wf demo` 零污染体验 3 秒完整闭环，或直接运行 `./wf init acme --repo-path backend=/path/to/api --ref-path web=/path/to/web`。）*
+
+### 第 3 步：开始你的第一个真实任务
+
+初始化完成后，不需要背任何命令，直接用自然语言跟 AI 对话即可：
+
+- **推荐首试（只读零风险）**：
+  > 帮我梳理这个空间下各仓库的职责与调用关系，并告诉我如何在本地启动。暂时不要修改代码。
+- **真实小需求 / 修 Bug**：
+  > 帮我修复登录页面重复点击提交的问题：先分析原因、确认方案后再建独立工作树开发，完成后进行测试与独立代码审查。
+
+---
+
+## 日常怎么用（直接说人话）
+
+| 你想做什么 | 直接告诉 AI | 后台触发的能力 |
+| --- | --- | --- |
+| **盘清模糊需求** | 「先拷问我，盘一下这个跨仓方案」 | `wf-grill` |
+| **落盘或盘点方案** | 「保存方案」/「盘点一下陈旧 plan」 | `wf-plan` |
+| **开工写代码** | 「建个分支开始做这个需求」 | `wf-develop` + `wf-test` |
+| **盲审与测试门禁** | 「盲审一下 diff 并跑门禁」 | `wf-code-review` + `./wf gate run` |
+| **本地 / 远端真实验收** | 「本地验一下这个功能并出截图报告」 | `wf-verify-local` / `wf-verify-remote` |
+| **沉淀验证剧本** | 「给这个功能沉淀一份 Verification Skill」 | `wf-create-verification` |
+| **推送与盯 CI** | 「推分支提 PR 并查 CI 状态」 | `./wf gate push` + `wf-deploy` |
+| **查数 / 排障 / 巡检** | 「查下为什么超时」/「跑一次日志巡检」 | `wf-investigate` / `wf-inspect` |
+| **查看进度与交接** | 「看看还有哪些任务没完成」/「接着昨天继续做」 | `./wf dashboard` / `./wf task context` |
+| **收尾与回收环境** | 「把这个任务收尾」/「清理旧工作树」 | `wf-finish` / `wf-cleanup` |
+| **自我进化复盘** | 「复盘一下最近的开发过程」 | `wf-retro` |
+
+---
+
+## 如何确认配置真的生效了？
+
+看到以下 3 个信号，就说明 Home Repo 已经正常工作：
+
+1. **空间配置已生成**：`work/<work-name>/config/repos.json` 与 `rules.md` 存在且路径正确；
+2. **CLI 能识别空间与仓库**：运行 `./wf --work <work-name> work show` 能正确列出你的全部仓库、权限模式与项目规则；
+3. **本机环境自检零报错**：运行 `./wf --work <work-name> doctor --local` 返回 0 个错误。
+
+### 常见疑问
+
+- **提示“未声明 `testPhases`，无法使用推送门禁”正常吗？**
+  完全正常！这是渐进式启用提示，**不影响**梳理架构、建任务、独立 Worktree 开发与独立代码审查。当你希望启用“测试全过且无跳测才能推分支”的确定性门禁（`./wf gate run` / `./wf gate push`）时，再按需在 `work/<work-name>/env/<repo-name>/local/test.sh` 添加可执行测试入口并在 `repos.json` 中声明 `testPhases` 即可。
+- **我的业务数据会不小心提交到公开仓库吗？**
+  不会。公开仓库 `.gitignore` 已屏蔽 `/work/*`；你可以把 `work/` 目录本身初始化为你自己的私有 Git 仓库来独立备份业务配置、任务与复盘记录，同时在根目录无缝 `git pull` 升级框架或提交 PR。
+
+---
+
+## 深入了解：架构与核心机制
+
+Home Repo 的设计很克制：**常驻规则压到极薄（≤ 90 行）**，工程方法放进按需加载的 Skills，状态、校验和权限边界交给确定性 CLI（`./wf`）。
+
+```text
+Home Repo（工程中枢）
+ └── work/<work-name>/      ← Work = 独立工作空间（按公司 / 产品域 / 个人副业命名）
+      ├── config/           ← 该空间下协同的多个仓库（backend / admin / web…）与共享规则
+      ├── env/              ← 单仓 / 跨仓本地联调环境与 Verification Skills
+      └── tasks/ plans/ …   ← 跨多个仓库协同推进的任务、用例与验收证据
+```
 
 ```mermaid
 flowchart TD
@@ -39,130 +131,44 @@ flowchart TD
 
 | 层级 | 位置 | 职责 |
 | --- | --- | --- |
-| **全局入口与红线** | [AGENTS.md](AGENTS.md)、[.agents/rules/core-workflow.md](.agents/rules/core-workflow.md) | 最小常驻入口、权限边界与通用红线 |
-| **工程方法（Workflow Skills）** | `.agents/skills/wf-*/SKILL.md` | 澄清、方案、开发、盲审、测试、验证、巡检、收尾、清理与复盘 |
+| **全局入口与红线** | [AGENTS.md](AGENTS.md)、[.agents/rules/core-workflow.md](.agents/rules/core-workflow.md) | 最小常驻入口（合计 < 60 行）、权限边界与通用红线 |
+| **工程方法（Workflow Skills）** | `.agents/skills/wf-*/SKILL.md` | 新手引导、澄清、方案、开发、盲审、测试、验证、巡检、收尾、清理与复盘 |
 | **业务验证剧本（Verification Skills）** | `work/<Work>/env/<repo>/verification/` | 经过实跑与零上下文复验的功能级启动、造数、操作、断言与清理指南 |
 | **确定性工具箱** | `wf`、`scripts/workflow/`、`scripts/` | 统一 CLI、Markdown 主存储 + SQLite 索引、Worktree 与推送门禁、自检与遥测 |
-| **独立工作空间（Work）** | `work/<Work>/` | 按公司、产品域或副业隔离的多仓空间，统一管理其下多个协同仓库清单、共享规则（`config/rules.md`）、环境脚本与跨仓工作记录 |
+| **独立工作空间（Work）** | `work/<Work>/` | 按公司、产品域或副业隔离的多仓空间，统一管理仓库清单、规则、环境与跨仓记录 |
 | **本机状态（不进 Git）** | `.local/`、`tmp/cache/sqlite/` | 门禁凭据、复盘会话队列、脱敏遥测事件、UI 验收图文报告与可重建索引 |
 
----
+### 核心机制一览
 
-## 平时怎么用（端到端工作流）
+1. **按风险分级（`light` / `standard`）**：单仓低风险走 `light` 快车道（保留 Task、Worktree、Gate 与盲审，免冗余仪式）；普通跨仓与高风险变更（数据迁移、鉴权、关键交易、破坏性协议、生产观察）自动升级为 `standard` 强制完整验证与签收。
+2. **门禁与审查解耦**：审测可并行或先审后测，审查绑定精确 SHA、基线与策略范围；`./wf gate push` 仅推送已验证 SHA（不强推、不装 Git Hook）；进入生产观察并固定部署事实后，清理本地开发 worktree 不再导致门禁过期。
+3. **三层轻量 Eval 刹车**：`./scripts/check.sh` 离线回归与文档/CLI 漂移检查 + `.local/retro/events.jsonl` 零 Token 脱敏遥测 + 独立无上下文盲审裁判。
 
-直接用自然语言跟 Agent 对话即可，不需要手背命令：
-
-| 你想做什么 | 你可以这样说 | 触发的能力 | 实际发生什么 |
-| --- | --- | --- | --- |
-| **盘清模糊需求** | 「先拷问我，盘一下这个跨仓方案」 | `wf-grill` | 先读多仓真实源码，沿决策树追问边界与取舍直到收敛 |
-| **落盘或盘点方案** | 「保存方案」/「盘点一下陈旧 plan」 | `wf-plan` | 按可独立验证的行为拆阶段，或对照 Git 只读盘点进度 |
-| **开工写代码** | 「建个分支开始做这个需求」 | `wf-develop` + `wf-test` | 建独立 worktree，先复现、小步实现 + 定向测试自修 |
-| **盲审与门禁** | 「盲审一下 diff 并跑门禁」 | `wf-code-review` + `./wf gate run` | 独立无上下文 subagent 盲审 + 实跑单测/集成测试/Lint 门禁 |
-| **本地 / 远端真实验收** | 「本地验一下这个功能并出截图报告」 | `wf-verify-local` / `wf-verify-remote` | 复用 Verification Skill 实操断言，落脱敏 Verify 摘要与 `.local/reports/` 图文报告 |
-| **沉淀验证能力** | 「给这个功能沉淀一份 Verification Skill」 | `wf-create-verification` | 编写剧本 + 实跑正反例 + 独立零上下文复验 |
-| **推送与盯 CI** | 「推分支提 PR 并盯 CircleCI」 | `./wf gate push` + `wf-deploy` | 核验门禁凭据后精确推送已测 SHA，用 `gh api` 查构建并定位失败 |
-| **查数 / 排障 / 巡检** | 「查下为什么超时」/「跑一次日志巡检」 | `wf-investigate` / `wf-inspect` | 全程只读按项目工具路由查库/查日志，异常查重后按授权登记 Issue |
-| **收尾与回收环境** | 「把这个任务收尾」/「清理旧工作树」 | `wf-finish` / `wf-cleanup` | 核验合入与证据后关单归档，按授权回收 worktree、分支与本地报告 |
-| **自我进化复盘** | 「复盘 Home Repo」 | `wf-retro` | 汇总 `./wf retro stats` + 反馈 + 会话记录，经你确认后下沉改进 |
-
----
-
-## 核心设计机制
-
-### 1. 多工作空间隔离（Work）
-**Work 是一个独立工作空间（Space）**，通常按公司、产品域或个人副业划分，**一个 Work 下统一管理多个协同开发的代码仓库**（而不是一个仓库建一个 Work）：
-
-```text
-Home Repo（工程中枢）
- └── work/<work-name>/      ← 独立工作空间（例如 acme、ecommerce、side-lab）
-      ├── config/           ← 该空间下协同的多个仓库（backend / admin / web / mobile…）与共享规则
-      ├── env/              ← 单仓/跨仓本地联调环境与验证剧本
-      └── tasks/ plans/ …   ← 跨多个仓库协同推进的任务、用例与验收证据
-```
-
-不同 Work 彼此完全隔离，可以使用相同仓库别名（如各自都有 `backend`、`web`）互不干扰，接入新空间无需改动任何框架脚本或全局 Skill。
-
-### 2. 按风险分级（`light` / `standard`）
-交付要求由 `./wf task context` 与 `./wf task check` 统一推导，避免一刀切的流程仪式：
-- **单仓低风险（`light`）**：保留 Task、独立 Worktree、门禁与代码审查，默认免 Plan、免 Case、免额外签收。
-- **普通跨仓（`standard`）**：保留每仓门禁、跨仓审查、兼容性验证与签收，仅 `cross_repo` 不强制 Plan。
-- **高风险变更（`standard`）**：涉及数据迁移、鉴权、关键交易、破坏性协议、多阶段发布或生产观察时，强制要求已确认 Plan、固定版本用例及对应验证证据。
-
-### 3. 门禁与审查解耦
-- **审测可并行或先审后测**：代码审查绑定各仓提交 SHA、比较基线与策略范围；同版本重跑门禁保留有效审查，变更提交或基线自动失效。
-- **确定性推送门禁**：`./wf gate run` 校验清洁工作树、全部 `testPhases` 实跑通过数 > 0 且无跳测；`./wf gate push` 仅推送已验证的精确 SHA（不强推、不装 Git Hook，原生 `git push` 不受其拦截）。
-- **观察期解耦工作树**：进入生产观察并固定部署事实后，清理本地开发 worktree 不再导致门禁过期。
-
-### 4. 信任倒金字塔与三层轻量 Eval 刹车
-高频问题优先下沉：**业务仓代码与测试 → 确定性工具（Gate / Doctor / check.sh）→ 零上下文 Verification Skills → Workflow Skills → 人工决策与授权**。
-
-同时为工作流自身的演进配备三层低成本 Eval 刹车（防止“越改越重”或悄悄退化）：
-1. **静态与契约 Eval**：`./scripts/check.sh` 并行执行全量单测、Work 配置完整性校验以及全部文档/Skills 与 CLI 子命令/参数的漂移检查。
-2. **被动脱敏遥测**：`./wf` 失败、`gate run` 与 `task complete` 自动向本机 `.local/retro/events.jsonl` 追加脱敏结构化事件（0 Token、0 人工）；`./wf retro stats` 汇总高频报错、缺口复发率、`gate` 通过率与平均 `rev` 轮次。
-3. **独立裁判**：代码审查强制独立无上下文盲审，重要 Verification Skill 定稿前须由全新零上下文子 Agent 实跑复验，禁止同一 Agent 自评。
-
----
-
-## 快速开始（5 分钟上手）
+### 常用 CLI 速查
 
 ```sh
-# 1. 零污染 3 秒体验完整闭环（不修改本地 work/）
+# 零污染 3 秒体验完整闭环 & 环境诊断
 ./wf demo
-
-# 2. 环境自检（空白仓库与已配置 Work 均可直接运行）
 ./wf doctor
 
-# 3. 为你的公司 / 产品域 / 副业起一个 Work 名，并一次挂载多个协同仓库
-./wf init acme --repo-path backend=/path/to/your-backend --ref-path web=/path/to/your-frontend
+# 初始化多仓工作空间 & 本机校验
+./wf init acme --repo-path backend=/path/to/api --ref-path web=/path/to/web
 ./wf --work acme doctor --local
-```
 
-### 日常常用操作
-
-```sh
-# 1. 全量离线回归与本机严格自检
-./scripts/check.sh
-./wf doctor --local --strict
-
-# 2. 日常进场：查看待办与超期陈旧项、项目规则与仓库路径
+# 日常工作台 & 全量离线回归
 ./wf dashboard
 ./wf work show
-./wf task context <TASK-ID>
+./scripts/check.sh
 
-# 3. 门禁与受检推送（已提交改动后在 Home Repo 根目录运行）
+# 门禁与受检推送（已提交改动后在根目录运行）
 ./wf gate run backend /path/to/worktree --task "$TASK_ID" --module search --review pass
 ./wf gate check backend /path/to/worktree --task "$TASK_ID"
 ./wf gate push backend /path/to/worktree --task "$TASK_ID"
 
-# 4. 套件展开、验证剧本与复盘遥测
+# 套件展开、验证剧本与复盘遥测
 ./wf suite show <suite-name> --version 1 --expand
 ./wf env show guide
 ./wf retro stats --days 14
 ```
 
-完整 CLI 契约、分级细则与离线回测说明见 [docs/workflow.md](docs/workflow.md)。受管工作数据统一经 `./wf` 读写，未启用操作系统级隔离，创建任务或通过测试均不自动授予修改、推送、发布或清理权限。
-
----
-
-## 新工作空间（Work）与仓库接入清单
-
-先确定本次要接入的仓库属于**已有 Work**（同一产品线/公司协同开发），还是需要新建一个**独立 Work**（不同公司或个人副业）。新建工作空间推荐直接运行 `./wf init`，主动指定 Work 名称并挂载其下的多个协同仓库：
-
-```sh
-./wf init acme --repo-path backend=/path/to/api --repo-path admin=/path/to/admin --ref-path web=/path/to/web
-```
-
-也可在 `work/<Work>/` 下手动维护或向已有 Work 追加仓库：
-
-1. **`work/<Work>/config/repos.json`**（权限边界配置）：配置 `baseDir`、`worktreeBaseDir`、`branchPolicy` 与 `repos`（别名、`active`/`reference` 权限、本地路径、远端地址、默认分支、上下文文件及 `testPhases`）。
-2. **创建 Work 或追加仓库**：运行 `./wf work create <Work> --repo <alias1> [--repo <alias2>]` 生成 `work/<Work>/config/work.json`；后续追加用 `./wf --work <Work> repo register <alias> --rev <N>`。
-3. **`work/<Work>/config/rules.md`**（可选）：记录该项目的代码风格约束、改动边界与工具路由；Agent 通过 `./wf work show`、`./wf work rules` 或 `./wf task context` 自动读取。
-4. **`work/<Work>/env/<repo-name>/`** 与 **`work/<Work>/env/README.md`**（按需）：补充本地启停/测试封装（`local/start.sh`、`local/test.sh`）、功能验证剧本（`verification/<feature>/SKILL.md`）及服务日志配置（`config/logs.md`）；该项目专属环境单测可放在 `work/<Work>/tests/test_*.py`，由 `./scripts/check.sh` 自动发现执行。
-
-按需在 `work/<Work>/config/work.json` 中补充 `risk_paths`、`env.<alias>.treeArg`、`env.<alias>.url` 与 `env.cross-repo.members`，完成后运行 `./wf --work <Work> doctor --local --strict` 与 `./wf --work <Work> status` 核验。
-
-### 框架与个人数据分离提示
-所有项目配置、环境适配与工作记录均收敛在 `work/<Work>/` 下（框架代码与 `tests/` 零依赖业务数据）。多人协作维护框架时，可将公开框架仓作为根目录，将自己的私有数据仓挂载在 `work/` 下独立管理版本与备份。
-
-### 多目录工作区提示
-若使用的 AI 编程工具存在目录沙箱限制，建议将目标 Work 的 `baseDir`（或主力业务仓）与 `home-repo` 一并加入工作区，便于跨仓读写。
+完整 CLI 契约、分级细则与离线回测步骤见 [docs/workflow.md](docs/workflow.md)。受管工作数据统一经 `./wf` 读写，未启用操作系统级隔离，创建任务或通过测试均不自动授予修改、推送、发布或清理权限。

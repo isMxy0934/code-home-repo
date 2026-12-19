@@ -165,7 +165,8 @@ def _atomic_publish_work(work_dir, files):
             json.loads(body)
         rel_files.append((rel[len(prefix):], body))
     work_dir.parent.mkdir(parents=True, exist_ok=True)
-    if not work_dir.exists():
+    is_empty_dir = work_dir.is_dir() and not work_dir.is_symlink() and not any(work_dir.iterdir())
+    if not work_dir.exists() or is_empty_dir:
         with tempfile.TemporaryDirectory(dir=work_dir.parent, prefix=f".{work_dir.name}.init-") as tmp:
             staged = Path(tmp) / work_dir.name
             staged.mkdir()
@@ -176,6 +177,8 @@ def _atomic_publish_work(work_dir, files):
                     stream.write(body)
                     stream.flush()
                     os.fsync(stream.fileno())
+            if is_empty_dir:
+                work_dir.rmdir()
             os.replace(staged, work_dir)
         return
     created_files, created_dirs = [], []
@@ -294,6 +297,7 @@ def init_work(ws, args, warnings):
             f"已初始化工作空间（Work）'{name}'，当前管理 {len(repos)} 个仓库。"
             "一个 Work 对应一个独立空间（如某公司、产品域或个人副业），同一空间下的多个协同仓库（前后端/移动端等）"
             "可继续写入 config/repos.json 并用 ./wf repo register 加入；不同业务域请另建独立 Work 隔离。"
+            "未配置 testPhases 时日常任务、独立 worktree 与代码审查均可正常使用；需要启用确定性推送门禁（./wf gate run）时再按需补充 local/test.sh 与 testPhases。"
         ),
         "repos": [{"alias": r["alias"], "name": r["name"], "mode": r["mode"], "stack": r["stack"]} for r in repos],
         "files": sorted(files),

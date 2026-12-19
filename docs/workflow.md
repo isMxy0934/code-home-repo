@@ -97,11 +97,12 @@
 
 ## 离线复现实例
 
-可先运行 `./wf demo` 在临时沙盒中无副作用体验整套闭环；若希望亲手逐条运行命令，先执行 `./wf demo --setup` 在 `work/demo/` 落地脱敏示例与合成数据集 `synthetic-scope`（基线 30/1000，候选一 20/1000，候选二 5/1000）。这个示例检验判定器与交接流程，不访问真实服务，也不代表生产环境的表现。
+可先运行 `./wf demo` 在临时沙盒中无副作用体验整套闭环；若希望亲手逐条运行命令，请确保已执行过 `./wf demo --setup`（如上文「先看现状」中已执行过，可直接跳过该行复用 `work/demo/`）。`work/demo/` 内置合成数据集 `synthetic-scope`（基线 30/1000，候选一 20/1000，候选二 5/1000），检验判定器与交接流程，不访问真实服务，也不代表生产环境的表现。
 
 ```sh
 set -eu
-./wf demo --setup
+# 若尚未初始化 work/demo，先取消下一行注释执行一次：
+# ./wf demo --setup
 export WF_WORK=demo
 id_of() { python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["id"])'; }
 
