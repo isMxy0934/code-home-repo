@@ -19,7 +19,7 @@ class DeliveryStateMachinePhase2Tests(CLI):
     def _pass_gate_and_review(self, tid, alias, tree):
         self.call("gate", "run", alias, tree, "--task", tid)
         t = self.call("task", "show", tid)
-        self.call("task", "advance", tid, "--review", "pass", "--tree", tree, "--rev", t["rev"])
+        self.call("task", "advance", tid, *self.review_flags(tid, tree), "--tree", tree, "--rev", t["rev"])
         return self.call("task", "show", tid)
 
     def test_observing_blocked_and_mismatched_review_cannot_bypass_delivery(self):
@@ -33,7 +33,8 @@ class DeliveryStateMachinePhase2Tests(CLI):
                   "--deploy-version", "merge-sha-001", "--deploy-note", "PR #1 merge", "--rev", t["rev"])
         # 事后登记 review blocked 必须阻断
         t = self.call("task", "show", tid)
-        self.call("task", "advance", tid, "--review", "blocked", "--tree", tree, "--rev", t["rev"])
+        self.call("task", "advance", tid, *self.review_flags(tid, tree, reviewer="host:rev-b", verdict="blocked"),
+                  "--tree", tree, "--rev", t["rev"])
         chk = self.call("task", "check", tid, code=4)
         self.assertIn("blocked_code_review", chk["gaps"])
         # 存在阻塞审查时也不能刷新部署
@@ -44,13 +45,15 @@ class DeliveryStateMachinePhase2Tests(CLI):
         # 提交新 SHA 后对其登记 review pass（与 dep.tested_commits 不匹配），绝不能借此解阻旧部署！
         self._commit_change(tree, "other.txt", "x", "other")
         t = self.call("task", "show", tid)
-        self.call("task", "advance", tid, "--review", "pass", "--tree", tree, "--rev", t["rev"])
+        self.call("task", "advance", tid, *self.review_flags(tid, tree, reviewer="host:rev-c"),
+                  "--tree", tree, "--rev", t["rev"])
         chk2 = self.call("task", "check", tid, code=4)
         self.assertIn("invalid_deployment_proof", chk2["gaps"])
 
     def test_parallel_review_and_gate_merge_safely_while_conflicting_changes_fail(self):
         """P1: Gate 执行期间并发登记独立审查可安全合并；并发取消、退回开发或带 --review 时其他仓变动均报 CONFLICT。"""
-        from workflow import delivery, core
+        from workflow import core
+        from workflow.ext.coding import delivery
         from workflow.workspace import Workspace
 
         tree = self.gate_fixture("backend", "par-merge")
@@ -60,7 +63,7 @@ class DeliveryStateMachinePhase2Tests(CLI):
         base = self.git(tree, "rev-parse", "refs/remotes/origin/main")
 
         task_before_gate = self.call("task", "show", tid)
-        self.call("task", "advance", tid, "--review", "pass", "--tree", tree, "--rev", task_before_gate["rev"])
+        self.call("task", "advance", tid, *self.review_flags(tid, tree), "--tree", tree, "--rev", task_before_gate["rev"])
         self.assertEqual(self.call("task", "show", tid)["rev"], task_before_gate["rev"] + 1)
 
         with patch.object(core, "ROOT", self.root), \
@@ -76,7 +79,7 @@ class DeliveryStateMachinePhase2Tests(CLI):
             delivery.attach(work, task_before_gate, repo, "par-merge", str(tree), pin, res, review=None)
 
         after = self.call("task", "show", tid)
-        self.assertEqual(after["code_review"]["verdict"], "pass")
+        self.assertEqual(after["code_review"]["reviews"][0]["verdict"], "pass")
         self.assertIn("backend", after["gates"])
 
         # 反例 1：并发取消任务后，attach 必须报 CONFLICT
@@ -100,7 +103,8 @@ class DeliveryStateMachinePhase2Tests(CLI):
                 delivery.attach(work, snap2, repo, "par-merge", str(tree), pin2, res2, review=None)
             self.assertEqual(exc.exception.code, "CONFLICT")
             with self.assertRaises(core.Error) as exc2:
-                delivery.attach(work, snap3, repo, "par-merge", str(tree), pin2, res2, review="pass")
+                delivery.attach(work, snap3, repo, "par-merge", str(tree), pin2, res2, review="pass",
+                                reviewer_id="host:rev-a", review_of="dummy-bid")
             self.assertEqual(exc2.exception.code, "CONFLICT")
 
     def test_cross_repo_pre_review_preserved_across_two_repo_gates(self):
@@ -115,7 +119,7 @@ class DeliveryStateMachinePhase2Tests(CLI):
         b2 = self._commit_change(b_tree, "b2.txt", "v2", "b2")
         a2 = self._commit_change(a_tree, "a2.txt", "v2", "a2")
         cur = self.call("task", "show", tid)
-        self.call("task", "advance", tid, "--review", "pass",
+        self.call("task", "advance", tid, *self.review_flags(tid, f"backend={b_tree}", f"admin={a_tree}"),
                   "--tree", f"backend={b_tree}", "--tree", f"admin={a_tree}", "--rev", cur["rev"])
         self.call("gate", "run", "backend", b_tree, "--task", tid)
         mid = self.call("task", "show", tid)

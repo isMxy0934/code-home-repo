@@ -99,6 +99,8 @@ def summarize_events(days, work=None):
     gate_by_repo = {}
     task_revs = []
     task_by_level = {}
+    task_by_pack = {}
+    task_by_type = {}
     total = failures = 0
     if EVENTS.is_file() and not EVENTS.is_symlink():
         with EVENTS.open("r", encoding="utf-8", errors="replace") as stream:
@@ -144,8 +146,12 @@ def summarize_events(days, work=None):
                     rev = ev.get("rev")
                     if isinstance(rev, int) and rev > 0:
                         task_revs.append(rev)
-                        lvl = ev.get("level") or "unknown"
+                        lvl = ev.get("level") if isinstance(ev.get("level"), str) and ev.get("level") else "unknown"
                         task_by_level.setdefault(lvl, []).append(rev)
+                        pk = ev.get("pack") if isinstance(ev.get("pack"), str) and ev.get("pack") else "unknown"
+                        task_by_pack.setdefault(pk, []).append(rev)
+                        tt = ev.get("task_type") if isinstance(ev.get("task_type"), str) and ev.get("task_type") else "unknown"
+                        task_by_type.setdefault(tt, []).append(rev)
     return dict(
         window_days=days,
         work=work,
@@ -170,6 +176,14 @@ def summarize_events(days, work=None):
             by_level={
                 lvl: dict(count=len(revs), avg_rev=round(sum(revs) / len(revs), 2))
                 for lvl, revs in sorted(task_by_level.items())
+            },
+            by_pack={
+                pk: dict(count=len(revs), avg_rev=round(sum(revs) / len(revs), 2))
+                for pk, revs in sorted(task_by_pack.items())
+            },
+            by_type={
+                tt: dict(count=len(revs), avg_rev=round(sum(revs) / len(revs), 2))
+                for tt, revs in sorted(task_by_type.items())
             },
         ),
     )

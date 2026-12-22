@@ -21,6 +21,7 @@ class CLI(unittest.TestCase):
         self.scripts = self.root / "scripts"
         self.scripts.mkdir(parents=True)
         shutil.copytree(ROOT / "scripts/workflow", self.scripts / "workflow")
+        shutil.copytree(ROOT / "packs/coding", self.root / "packs/coding", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         shutil.copy2(ROOT / "scripts/workflow.json", self.scripts)
         shutil.copy2(ROOT / "wf", self.root)
         self.home = self.root / "work/demo"
@@ -159,11 +160,20 @@ echo '{"unit":3}' > "$HOME_TEST_RESULTS"
                                         "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false",
                                         *args], text=True).strip()
 
+    def review_binding_id(self, tid, *trees):
+        args = ["context", "--task", tid]
+        for t in trees:
+            args.extend(["--tree", str(t)])
+        return self.call(*args)["review_target"]["binding_id"]
+
+    def review_flags(self, tid, *trees, reviewer="host:reviewer-a", verdict="pass"):
+        return ("--review", verdict, "--reviewer", reviewer, "--review-of", self.review_binding_id(tid, *trees))
+
     def gated_task(self, *refs):
         tree = self.gate_fixture()
         args = [arg for ref in refs for arg in ("--link", ref)]
         task = self.task(*args, "--branch", "demo")
-        self.call("gate", "run", "backend", tree, "--review", "pass")
+        self.call("gate", "run", "backend", tree, *self.review_flags(task["id"], tree))
         return task["id"]
 
     def case(self, **changes):
@@ -354,9 +364,9 @@ class Records(CLI):
         self.call("index", "rebuild")
         self.assertEqual(self.task("--key", "first")["id"], t["id"])
         self.call("idea", "create", "--title", "冲突", "--key", "first", code=3, error="CONFLICT")
-        cmd = ("task", "advance", t["id"], "--rev", 1, "--stage", "verifying")
+        cmd = ("task", "advance", t["id"], "--rev", 1)
         with concurrent.futures.ThreadPoolExecutor(2) as pool:
-            results = list(pool.map(lambda value: self.raw(*cmd, "--next", value), ["a", "b"]))
+            results = list(pool.map(lambda value: self.raw(*cmd, "--decision", value), ["a", "b"]))
         self.assertEqual(sorted(p.returncode for p in results), [0, 3])
         self.assertEqual(self.call("task", "show", t["id"])["rev"], 2)
 
@@ -398,7 +408,6 @@ class Evidence(CLI):
         cid = ref.split("@")[0]
         self.call("case", "suite", "scope", "--case", ref)
         t = self.task("--link", ref, "--candidate", "first", kind="replay")["id"]
-        self.call("task", "advance", t, "--rev", 1, "--stage", "verifying")
         self.assertEqual(self.call("case", "recommend", "--task", t, "--tag", "scope")[0]["id"], cid)
         run = ("verify", "run", "--task", t, "--suite", "scope@1", "--dataset", "synthetic-scope",
                "--baseline", "base", "--config", "synthetic-v1")
@@ -406,8 +415,8 @@ class Evidence(CLI):
         self.assertFalse((self.home / "summaries").exists())
         first = self.call(*run, code=4)
         self.assertEqual(first["results"][ref]["status"], "fail")
-        self.call("task", "complete", t, "--rev", 2, code=4)
-        self.call("task", "advance", t, "--rev", 2, "--candidate", "second")
+        self.call("task", "complete", t, "--rev", 1, code=4)
+        self.call("task", "advance", t, "--rev", 1, "--candidate", "second")
         self.assertFalse(self.call("task", "check", t, code=4)["ready"])
         second = self.call(*run)
         delta = self.call("verify", "compare", first["id"], second["id"])
@@ -423,19 +432,18 @@ class Evidence(CLI):
         handoff = self.call("task", "context", env={"WF_TASK": t})
         self.assertTrue(handoff["check"]["ready"])
         self.assertEqual(handoff["check"]["evidence"][ref], second["id"])
-        self.assertEqual(self.call("task", "complete", t, "--rev", 3)["status"], "done")
+        self.assertEqual(self.call("task", "complete", t, "--rev", 2)["status"], "done")
 
     def test_suite_failure_and_insufficient_baseline_cannot_pass(self):
         a, b = self.case(), self.case(max_rate=0.001)
         task = self.task("--link", a, "--candidate", "second", kind="replay")["id"]
-        self.call("task", "advance", task, "--rev", 1, "--stage", "verifying")
         for baseline in ("short", "base"):
             result = self.call("verify", "run", "--task", task, "--dataset", "synthetic-scope",
                                "--case", a, "--case", b, "--baseline", baseline,
                                "--config", "synthetic-v1", code=4)
             self.assertEqual(result["status"], "unknown" if baseline == "short" else "fail")
             self.assertFalse(self.call("task", "check", task, code=4)["ready"])
-            self.call("task", "complete", task, "--rev", 2, code=4)
+            self.call("task", "complete", task, "--rev", 1, code=4)
 
     def test_coverage_boundaries_and_replacement(self):
         ref = self.case()
@@ -467,7 +475,6 @@ class Evidence(CLI):
     def test_required_case_and_dataset_must_still_exist(self):
         ref = self.case()
         task = self.task("--link", ref, "--candidate", "second", kind="replay")["id"]
-        self.call("task", "advance", task, "--rev", 1, "--stage", "verifying")
         self.call("verify", "run", "--task", task, "--dataset", "synthetic-scope",
                   "--case", ref, "--baseline", "base", "--config", "synthetic-v1")
         self.assertTrue(self.call("task", "check", task)["ready"])
@@ -476,7 +483,7 @@ class Evidence(CLI):
             content = file.read_text()
             file.unlink()
             self.assertFalse(self.call("task", "check", task, code=4)["ready"])
-            self.call("task", "complete", task, "--rev", 2, code=4)
+            self.call("task", "complete", task, "--rev", 1, code=4)
             file.write_text(content)
         self.assertTrue(self.call("task", "check", task)["ready"])
 
@@ -532,13 +539,12 @@ class Evidence(CLI):
     def test_missing_suite_and_changed_acceptance(self):
         ref = self.case()
         task = self.task("--link", ref, "--candidate", "second", kind="replay")["id"]
-        self.call("task", "advance", task, "--stage", "verifying", "--rev", 1)
         args = ("verify", "run", "--task", task, "--baseline", "base",
                 "--config", "synthetic-v1", "--dataset", "synthetic-scope")
         self.call(*args, "--suite", "missing@1", code=2, error="NOT_FOUND")
         self.call(*args, "--case", ref)
         self.assertTrue(self.call("task", "check", task)["ready"])
-        self.call("task", "advance", task, "--rev", 2, "--acceptance", "另行核实")
+        self.call("task", "advance", task, "--rev", 1, "--acceptance", "另行核实")
         self.assertFalse(self.call("task", "check", task, code=4)["ready"])
         self.call(*args, "--case", ref, "--env", "prod", code=2, error="INVALID_INPUT")
 

@@ -332,6 +332,8 @@ class MultiWorkIsolationPhase3Tests(CLI):
         shutil.copy2(ROOT / "scripts/doctor.py", self.scripts)
         shutil.copy2(ROOT / "scripts/project.py", self.scripts)
         (self.scripts / "workflow.json").unlink(missing_ok=True)
+        from test_safeguards import strip_pack_skills
+        strip_pack_skills(self.root)
         (self.root / "AGENTS.md").write_text("# Home\n", encoding="utf-8")
         (self.root / "README.md").write_text("# Home\n", encoding="utf-8")
         (self.root / ".agents/rules").mkdir(parents=True)

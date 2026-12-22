@@ -2,7 +2,7 @@
 import json
 import subprocess
 
-from test_safeguards import write
+from test_safeguards import strip_pack_skills, write
 from test_workflow_cli import CLI, ROOT
 
 
@@ -11,6 +11,7 @@ class VerificationReferenceTests(CLI):
         super().setUp()
         self.call("case", "suite", "smoke", "--case", self.case())
         self.scripts.joinpath("workflow.json").unlink()
+        strip_pack_skills(self.root)
         write(self.root / "AGENTS.md", "# Home\n")
         write(self.root / "README.md", "# Home\n")
         write(self.root / ".agents/rules/core-workflow.md", "# Rules\n")

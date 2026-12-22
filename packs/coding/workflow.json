@@ -1,0 +1,115 @@
+{
+  "schema": 1,
+  "pack": "coding",
+  "default_task_type": "delivery",
+  "entities": ["rules", "resource", "idea", "issue", "plan", "case", "task", "verify", "retro"],
+  "immutable_guards": {
+    "delivery": ["code_review", "git_gate", "no_blocker", "requires_active_git_resource", "requires_resource"]
+  },
+  "task_types": {
+    "delivery": {
+      "initial_stage": "active",
+      "requires_resource": true,
+      "default_acceptance": "完成目标改动，代码审查无阻塞并通过对应版本测试门禁。",
+      "create_guards": [
+        "requires_resource",
+        "requires_active_git_resource",
+        "requires_explicit_acceptance",
+        "no_duplicate_active_title"
+      ],
+      "create_prepare": ["classify_coding_risk", "apply_acceptance"],
+      "complete_guards": ["no_blocker", "git_gate", "code_review"],
+      "guard_config": {
+        "code_review": {
+          "rounds": {
+            "light": 1,
+            "standard": 1
+          }
+        }
+      },
+      "stage_aliases": {
+        "accepted": "active",
+        "investigating": "active",
+        "designing": "active",
+        "implementing": "active",
+        "verifying": "active"
+      },
+      "stages": {
+        "active": {
+          "label": "进行中",
+          "allow_complete": true
+        },
+        "observing": {
+          "label": "生产观察",
+          "allow_complete": true
+        }
+      }
+    },
+    "replay": {
+      "initial_stage": "active",
+      "requires_resource": true,
+      "create_guards": [
+        "requires_resource",
+        "requires_explicit_acceptance",
+        "no_duplicate_active_title"
+      ],
+      "create_prepare": ["classify_coding_risk", "apply_acceptance"],
+      "complete_guards": ["no_blocker", "metric_pass"],
+      "stage_aliases": {
+        "accepted": "active",
+        "investigating": "active",
+        "designing": "active",
+        "implementing": "active",
+        "verifying": "active"
+      },
+      "stages": {
+        "active": { "label": "进行中", "allow_complete": true },
+        "observing": { "label": "发布观察", "allow_complete": true }
+      }
+    },
+    "review": {
+      "initial_stage": "active",
+      "requires_resource": true,
+      "create_guards": [
+        "requires_resource",
+        "requires_explicit_acceptance",
+        "no_duplicate_active_title"
+      ],
+      "create_prepare": ["classify_coding_risk", "apply_acceptance"],
+      "complete_guards": ["no_blocker", "conclusion"],
+      "stage_aliases": {
+        "accepted": "active",
+        "investigating": "active",
+        "designing": "active",
+        "implementing": "active",
+        "verifying": "active"
+      },
+      "stages": {
+        "active": { "label": "进行中", "allow_complete": true },
+        "observing": { "label": "发布观察", "allow_complete": true }
+      }
+    },
+    "investigation": {
+      "initial_stage": "active",
+      "requires_resource": true,
+      "create_guards": [
+        "requires_resource",
+        "requires_explicit_acceptance",
+        "no_duplicate_active_title"
+      ],
+      "create_prepare": ["classify_coding_risk", "apply_acceptance"],
+      "complete_guards": ["no_blocker", "conclusion"],
+      "stage_aliases": {
+        "accepted": "active",
+        "investigating": "active",
+        "designing": "active",
+        "implementing": "active",
+        "verifying": "active"
+      },
+      "stages": {
+        "active": { "label": "进行中", "allow_complete": true },
+        "observing": { "label": "发布观察", "allow_complete": true }
+      }
+    }
+  }
+}

@@ -9,15 +9,19 @@ from copy import deepcopy
 from uuid import uuid4
 
 from . import levels, operations
-from .core import (CLOSED, ROOT, Error, brief, digest, locked, now, read,
-                   require, safe)
-from .store import opened
-from .workspace import Workspace
+from ... import diagnostics, registry
+from ...core import (CLOSED, ROOT, Error, brief, digest, locked, now, read,
+                     require, safe)
+from ...store import opened
+from ...workspace import Workspace
 
 
 def git(tree, *args):
     p = subprocess.run(["git", "--no-optional-locks", "-C", tree, *args], capture_output=True)
-    require(not p.returncode, "无法核对工作树、分支或远端基线。", "UNAVAILABLE")
+    if p.returncode:
+        detail = diagnostics.sanitize_stderr(p.stderr)
+        raise Error("UNAVAILABLE", f"git 执行失败（exit={p.returncode}）：{detail or '无法核对工作树、分支或远端基线。'}",
+                    git_exit=p.returncode, detail=detail)
     return p.stdout
 
 
@@ -71,12 +75,12 @@ def resolve(store, alias, branch, task_id, *, testing):
         doc = store.get(task_id, "task")
     else:
         options = [d for d in store.find("task", repo=alias)
-                   if (testing or d["type"] == "delivery") and d["status"] not in CLOSED]
+                   if (testing or levels.supports_gate(registry.task_type_for(d, store.work))) and d["status"] not in CLOSED]
         exact = [d for d in options if branch and branch_of(d, alias) == branch]
         require(len(exact) == 1, "请指定 --task 或 WF_TASK，或先用 task create 登记任务分支。",
                 "AMBIGUOUS" if exact else "TASK_REQUIRED", candidates=[brief(t) for t in exact or options[:10]])
         doc = exact[0]
-    require((testing or doc["type"] == "delivery") and doc["status"] not in CLOSED and alias in doc["repos"],
+    require((testing or levels.supports_gate(registry.task_type_for(doc, store.work))) and doc["status"] not in CLOSED and alias in doc["repos"],
             "需要包含该仓库的活跃任务，工作树创建和门禁需要交付类型。", "TASK_REQUIRED")
     require(not branch or branch_of(doc, alias) in (None, branch), "任务绑定了另一分支。", "CONFLICT")
     return doc
@@ -111,13 +115,30 @@ def prepare(a, ws, work, repo, tree):
             pin = dict(sha=sha, base=base, policy=digest(rules))
     with locked(), opened(work, ws.repos(work), [], preview=True) as store:
         old = resolve(store, alias, branch, a.task, testing=a.group == "env")
-        doc = deepcopy(levels.view(old))
+        doc = deepcopy(levels.view(old, work))
         if a.action == "run":
+            levels.validate_review_cli_args(a, allow_resolve=False)
             if a.review is not None:
-                covered = set(doc.get("gates", {})) | set(doc.get("commits", {})) | {alias}
-                require(covered == set(doc["repos"]),
-                        "请在最后一个仓库的门禁上提供审查结论。")
-            levels.classify(doc, risks=risks)
+                require(levels.supports_review(registry.task_type_for(doc, work)),
+                        "当前任务类型未启用代码审查门禁。", "INCOMPLETE")
+                others = set(doc["repos"]) - {alias}
+                other_complete = all(
+                    isinstance((doc.get(k) or {}).get(r), str) and bool((doc.get(k) or {}).get(r))
+                    for r in others for k in ("commits", "baselines", "policies")
+                )
+                require(other_complete, "请在其余仓库均已有完整门禁快照后，在最后一个仓库的门禁上补录审查结论。")
+            levels.classify(doc, risks=risks, work=work)
+            if a.review is not None and not a.dry_run and pin:
+                preview_binding = dict(
+                    repos=sorted(doc["repos"]),
+                    commits={**{r: doc["commits"][r] for r in set(doc["repos"]) - {alias}}, alias: pin["sha"]},
+                    baselines={**{r: doc["baselines"][r] for r in set(doc["repos"]) - {alias}}, alias: pin["base"]},
+                    scope={**{r: doc["policies"][r] for r in set(doc["repos"]) - {alias}}, alias: pin["policy"]},
+                )
+                levels.review(
+                    deepcopy(doc), a.review, snapshot=preview_binding, work=work,
+                    reviewer_id=a.reviewer, review_of=a.review_of,
+                )
             # 冻结凭据允许删除工作树，因此不能靠本机回执缺失判断重测失败。
             # 先持久化重测状态，异常退出或未成功关联摘要时也不放行。
             if not a.dry_run and alias in doc.get("gates", {}):
@@ -127,8 +148,10 @@ def prepare(a, ws, work, repo, tree):
                 save(store, old, doc)
         if a.action == "push":
             require(not doc.get("gate_rechecks"), "存在未通过的门禁重测。", "INCOMPLETE")
-            require(not levels.review_gap(doc) and not doc.get("blocker"),
-                    "请核对当前版本并记录代码审查结论。", "INCOMPLETE")
+            require(not doc.get("blocker"), "任务存在未解除阻塞。", "INCOMPLETE")
+            ev = levels.evaluate_review(doc, work=work)
+            require(ev["ready"], levels.review_error_message(ev), "INCOMPLETE",
+                    code_review=levels.review_progress(ev))
         if a.action in ("check", "push"):
             uid = doc.get("gates", {}).get(alias)
             require(uid, "当前任务没有该仓库的测试摘要。", "INCOMPLETE")
@@ -163,9 +186,9 @@ def candidate_for(repos, commits, *, partial=False):
     return commits[repos[0]] if len(repos) == 1 else "build-" + digest(commits)[:16]
 
 
-def _can_merge_concurrent(old, task, alias, branch, review, updating_gate):
+def _can_merge_concurrent(old, task, alias, branch, review, updating_gate, work=None, pin=None):
     """允许 Gate 执行期间与互不冲突的并发更新（如独立审查或其他仓门禁）安全合并。"""
-    if old["status"] in CLOSED or old["type"] != "delivery":
+    if old["status"] in CLOSED or not levels.supports_gate(registry.task_type_for(old, work)):
         return False
     if old["repos"] != task["repos"] or alias not in old["repos"]:
         return False
@@ -187,6 +210,27 @@ def _can_merge_concurrent(old, task, alias, branch, review, updating_gate):
             return False
         if not set(task.get("gates", {})) <= set(old.get("gates", {})):
             return False
+        if pin is not None and pin.get("sha"):
+            # 仅当当前门禁自身目标已被并发更新取代，或并发审查指向了本仓的不同提交时判定冲突；
+            # 允许同版本并发审查、跨仓并行门禁正常合并。
+            old_cr = old.get("code_review")
+            if (old_cr != task.get("code_review") and isinstance(old_cr, dict)
+                    and isinstance(old_cr.get("commits"), dict)
+                    and old_cr["commits"].get(alias) not in (None, pin["sha"])):
+                return False
+            prospective_commits = dict(old.get("commits") or {}, **{alias: pin["sha"]})
+            prospective_baselines = dict(old.get("baselines") or {}, **{alias: pin.get("base")})
+            prospective_policies = dict(old.get("policies") or {}, **{alias: pin.get("policy")})
+            repos = sorted(old["repos"])
+            if (set(prospective_commits) == set(repos)
+                    and all(isinstance(prospective_baselines.get(r), str) and prospective_baselines[r] for r in repos)
+                    and all(isinstance(prospective_policies.get(r), str) and prospective_policies[r] for r in repos)):
+                prospective_binding = dict(
+                    repos=repos, commits=prospective_commits,
+                    baselines=prospective_baselines, scope=prospective_policies,
+                )
+                if levels._is_snapshot_retired(old, prospective_binding, levels._work_name(work)):
+                    return False
         if old.get("candidate") != task.get("candidate"):
             commits = old.get("commits", {})
             if (not commits or commits == task.get("commits") or set(commits) != set(old.get("gates", {}))
@@ -201,7 +245,19 @@ def _can_merge_concurrent(old, task, alias, branch, review, updating_gate):
     return True
 
 
-def attach(work, task, repo, branch, tree, pin, result, review):
+def _verifying_stage_for(doc, work):
+    spec = registry.task_type_for(doc, work)
+    if "active" in spec.stages and spec.stages["active"].allow_complete:
+        return "active"
+    if "verifying" in spec.stages:
+        return "verifying"
+    for sname, sspec in spec.stages.items():
+        if sspec.allow_complete and sname != "observing":
+            return sname
+    return doc["status"]
+
+
+def attach(work, task, repo, branch, tree, pin, result, review, *, reviewer_id=None, review_of=None):
     """先落不可变摘要，再发布引用。冲突或中断时，游离摘要不能单独放行。"""
     alias = repo["alias"]
     with locked():
@@ -211,22 +267,38 @@ def attach(work, task, repo, branch, tree, pin, result, review):
         with opened(work, ws.repos(work), [], preview=True) as store:
             old = store.get(task["id"], "task")
             if old["rev"] != task["rev"]:
-                require(_can_merge_concurrent(old, task, alias, branch, review, tree is not None),
+                require(_can_merge_concurrent(old, task, alias, branch, review, tree is not None, work=work, pin=pin),
                         "执行期间任务发生了冲突变更，请使用当前修订号重试。", "CONFLICT", current_rev=old["rev"])
-            doc = deepcopy(levels.view(old))
+            doc = deepcopy(levels.view(old, work))
             bind(doc, alias, branch)
             if tree is not None:
                 require(result["sha"] == pin["sha"], "测试期间版本变化。", "CONFLICT")
                 key = hashlib.sha256(os.fsencode(tree)).hexdigest()
                 uid = "VER-" + uuid4().hex[:12]
+                prev_commits = dict(doc.get("commits") or {})
                 prev_baseline = (doc.get("baselines") or {}).get(alias)
                 prev_policy = (doc.get("policies") or {}).get(alias)
+                try:
+                    prev_binding = levels.review_binding(doc, None)
+                except Error:
+                    prev_binding = None
                 gates = doc.setdefault("gates", {})
                 gates[alias] = uid
                 versions = doc.setdefault("commits", {})
                 versions[alias] = result["sha"]
                 doc.setdefault("baselines", {})[alias] = pin["base"]
                 doc.setdefault("policies", {})[alias] = pin["policy"]
+                if set(versions) == set(doc["repos"]):
+                    try:
+                        cur_binding = levels.review_binding(doc, None)
+                    except Error:
+                        cur_binding = None
+                    if cur_binding is not None:
+                        if prev_binding is not None and not levels._same_snapshot_fields(prev_binding, cur_binding):
+                            levels.record_prior_binding(doc, levels.review_binding_id(work["name"], doc, prev_binding))
+                            if versions != prev_commits:
+                                levels.mark_superseded_commits(doc, prev_commits)
+                        levels.reactivate_if_retired(doc, cur_binding, work=work)
                 candidate = candidate_for(doc["repos"], versions, partial=True)
                 require(candidate, "门禁提交与任务范围不一致。", "INVALID_DATA")
                 if doc.get("gate_rechecks"):
@@ -251,9 +323,16 @@ def attach(work, task, repo, branch, tree, pin, result, review):
                     if doc.get("candidate") != candidate:
                         doc.update(candidate=candidate, acceptance_rev=doc["acceptance_rev"] + 1)
                     if doc["status"] != "observing":
-                        doc["status"] = "verifying"
+                        doc["status"] = _verifying_stage_for(doc, work)
                 if review is not None:
-                    levels.review(doc, review)
+                    gate_snap = dict(
+                        repos=sorted(doc["repos"]),
+                        commits={r: doc["commits"][r] for r in sorted(doc["repos"])},
+                        baselines={r: doc["baselines"][r] for r in sorted(doc["repos"])},
+                        scope={r: doc["policies"][r] for r in sorted(doc["repos"])},
+                    )
+                    levels.review(doc, review, snapshot=gate_snap, work=work,
+                                  reviewer_id=reviewer_id, review_of=review_of)
                 stamp = now()
                 summary = dict(kind="verify", id=uid, rev=1, schema=1, created=stamp, updated=stamp,
                                title=f"{alias} · Gate · {result['sha'][:12]}", body="", source="gate",
@@ -292,8 +371,20 @@ def live_checks(work, doc, runs):
     return valid
 
 
-def _review_matches_dep(repos, commits, gates, runs, review):
-    if not isinstance(review, dict) or review.get("verdict") != "pass":
+def _dep_snapshot(repos, commits, gates, runs):
+    baselines, scope = {}, {}
+    for alias in repos:
+        run = runs[alias]
+        base, pol = run.get("baseline"), run.get("policy")
+        if not isinstance(base, str) or not base or not isinstance(pol, str) or not pol:
+            return None
+        baselines[alias] = base
+        scope[alias] = pol
+    return dict(repos=sorted(repos), commits=dict(commits), baselines=baselines, scope=scope, gates=dict(gates))
+
+
+def _review_matches_legacy_dep(repos, commits, gates, runs, review):
+    if not levels._is_legacy_review(review) or review.get("verdict") != "pass":
         return False
     if "commits" in review:
         if review.get("repos") != sorted(repos) or review.get("commits") != commits:
@@ -311,13 +402,36 @@ def _review_matches_dep(repos, commits, gates, runs, review):
     return isinstance(review.get("gates"), dict) and review.get("gates") == gates
 
 
+def deployment_snapshot(store, doc):
+    """从已冻结部署及其门禁记录推导规范审查快照（用于跨机只读评估）。"""
+    dep = doc.get("deployment")
+    if not isinstance(dep, dict):
+        return None
+    repos = doc.get("repos") or []
+    gates = dep.get("gates") or {}
+    commits = dep.get("tested_commits") or {}
+    if not repos or set(gates) != set(repos) or set(commits) != set(repos):
+        return None
+    runs = {}
+    for alias in repos:
+        try:
+            runs[alias] = store.get(gates[alias], "verify")
+        except Error:
+            return None
+    snap = _dep_snapshot(repos, commits, gates, runs)
+    if snap is None:
+        return None
+    snap["level"] = levels.view(doc, store.work).get("level")
+    return snap
+
+
 def has_verified_deployment(store, doc):
     """核验观察阶段固定下来的交付凭据与部署元数据，不依赖原开发工作树。"""
     dep = doc.get("deployment")
     if doc["status"] not in ("observing", "done") or not isinstance(dep, dict):
         return False
     try:
-        from . import evidence
+        from ... import evidence
         if (not dep.get("version") or not dep.get("source") or not dep.get("tested_candidate")
                 or doc.get("candidate") != dep["version"]):
             return False
@@ -337,24 +451,76 @@ def has_verified_deployment(store, doc):
                     or run["status"] != "pass" or run["candidate"] != commits[alias]):
                 return False
             runs[alias] = run
-        if not _review_matches_dep(repos, commits, gates, runs, dep.get("code_review")):
+        schema = dep.get("review_schema")
+        effective_level = levels.view(doc, store.work).get("level")
+        if schema == 2:
+            dep_snap = _dep_snapshot(repos, commits, gates, runs)
+            dep_cr = dep.get("code_review")
+            if (dep_snap is None or not isinstance(dep_cr, dict)
+                    or type(dep_cr.get("required")) is not int or dep_cr["required"] < 1):
+                return False
+            frozen_req = dep_cr["required"]
+            target_snap = dict(dep_snap, level=effective_level)
+            dep_ev = levels.evaluate_review(
+                doc, work=store.work, current=dep_cr, target_snapshot=target_snap,
+                required_override=frozen_req, allow_legacy_frozen=False, allow_required_field=True,
+            )
+            if not dep_ev["ready"]:
+                return False
+            latest = doc.get("code_review")
+            if latest is not None:
+                latest_ev = levels.evaluate_review(
+                    doc, work=store.work, current=latest, target_snapshot=target_snap,
+                    required_override=frozen_req, allow_legacy_frozen=False,
+                )
+                if not latest_ev["ready"]:
+                    return False
+            return True
+        if schema is not None:
+            return False
+        # 仅已存在的旧版单结论冻结部署走兼容只读分支；新格式或缺项不可回退。
+        if not _review_matches_legacy_dep(repos, commits, gates, runs, dep.get("code_review")):
             return False
         latest = doc.get("code_review")
-        if latest is not None and not _review_matches_dep(repos, commits, gates, runs, latest):
-            return False
+        if latest is not None:
+            if levels._is_legacy_review(latest):
+                if not _review_matches_legacy_dep(repos, commits, gates, runs, latest):
+                    return False
+            else:
+                dep_snap = _dep_snapshot(repos, commits, gates, runs)
+                if dep_snap is None:
+                    return False
+                latest_ev = levels.evaluate_review(
+                    doc, work=store.work, current=latest, target_snapshot=dict(dep_snap, level=doc.get("level")),
+                    allow_legacy_frozen=False,
+                )
+                if not latest_ev["ready"]:
+                    return False
         return True
     except (Error, OSError, ValueError, KeyError, TypeError):
         return False
 
 
-def check(store, doc, gaps):
+def check_gates(store, doc, gaps):
     for alias, attempt in doc.get("gate_rechecks", {}).items():
         gaps.append(alias + (":failed_gate" if attempt["status"] == "failed" else ":pending_gate"))
     if doc["status"] in ("observing", "done") and doc.get("deployment") is not None:
         latest = doc.get("code_review")
-        if isinstance(latest, dict) and latest.get("verdict") == "blocked":
-            gaps.append("blocked_code_review")
-            return
+        dep = doc.get("deployment")
+        if latest is not None:
+            frozen_req = None
+            if (isinstance(dep, dict) and dep.get("review_schema") == 2
+                    and isinstance(dep.get("code_review"), dict)
+                    and type(dep["code_review"].get("required")) is int
+                    and dep["code_review"]["required"] >= 1):
+                frozen_req = dep["code_review"]["required"]
+            latest_ev = levels.evaluate_review(
+                doc, work=store.work, current=latest,
+                required_override=frozen_req, allow_legacy_frozen=(isinstance(dep, dict) and dep.get("review_schema") is None),
+            )
+            if latest_ev["gap"] in ("blocked_code_review", "invalid_code_review"):
+                gaps.append(latest_ev["gap"])
+                return
         if not has_verified_deployment(store, doc):
             gaps.append("invalid_deployment_proof")
         return
@@ -377,7 +543,12 @@ def check(store, doc, gaps):
             valid = False
         if not valid:
             gaps.append(alias + ":stale_gate")
-    gap = levels.review_gap(doc)
+
+
+def check(store, doc, gaps):
+    check_gates(store, doc, gaps)
+    if doc["status"] in ("observing", "done") and doc.get("deployment") is not None:
+        return
+    gap = levels.review_gap(doc, work=store.work)
     if gap:
         gaps.append(gap)
-

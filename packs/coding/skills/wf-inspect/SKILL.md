@@ -24,4 +24,4 @@ description: "执行日常服务日志巡检与发布后巡检：按服务配置
    - 按授权保存摘要时：
      - **带定量判据（传 `samples`）**：关联观察任务先核对 `task context` 中的 `candidate` 和部署版本。生产观察签收需要有效的部署凭据。退出 `observing` 后再次进入须重新固定凭据，门禁重测失败会阻断签收。沿用 Task 候选，用 `./wf verify record --task <ID> --case <CASE>@<V> --env <env> --config <label> --input -`（或 `--suite <name>@<V>`；`samples` 的键须严格匹配所指定用例版本，才能计算 `pass`/`fail`）。
      - **纯例行巡检留痕（不绑定用例）**：用 `./wf verify record --observation --env <env> --candidate <实际受测版本> --config <label> --input -`，`--input -` 仅传 `window`（`from`/`to`/`coverage`）与枚举 `summary`（如 `"inspection"` / `"blocked"`），**不传 `samples`**（详细脱敏计数与趋势写入回报或 `./wf issue observe`）。
-   - 差量同步台账：先用 `./wf issue list --query` 查重，偶发外部噪音不登记；已有问题复现用 `./wf issue observe` 追加观察，不重开已取消或暂缓项；新问题用 `./wf issue record` 登记。关闭问题须有完整证据和明确授权。
+   - 差量同步台账：先用 `./wf issue list --query` 查重，偶发外部噪音不登记；**零新增或无实质变化时，仅记一条例行 `verify record --observation`，严禁往既有 Issue 反复追加“零新增”心跳或刷新其 `last_seen`**；仅在已有问题真实复现、量级明显变化或触发新熔断时用 `./wf issue observe` 追加观察，不重开已取消或暂缓项；新问题用 `./wf issue record` 登记。关闭问题须有完整证据和明确授权。

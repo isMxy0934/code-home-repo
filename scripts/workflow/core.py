@@ -110,8 +110,15 @@ def text(value, limit=256):
     return value.strip()
 
 
-def fields(data, allowed):
-    require(isinstance(data, dict) and set(data) <= set(allowed), "存在未允许的字段。")
+def fields(data, allowed, *, example=None):
+    extra = sorted(set(data) - set(allowed)) if isinstance(data, dict) else []
+    if not isinstance(data, dict) or extra:
+        details = {}
+        if example is not None:
+            details["allowed"] = sorted(allowed)
+            details["example"] = example
+        msg = "标准输入必须是 JSON 对象。" if not isinstance(data, dict) else f"存在未允许的字段：{', '.join(extra)}。"
+        raise Error("INVALID_INPUT", msg, **details)
 
 
 def lines(values, limit=256):

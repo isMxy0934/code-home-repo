@@ -26,17 +26,80 @@ DIM = "\033[2m"
 script_dir = Path(sys.argv[1])
 home_root = Path(sys.argv[2])
 sys.path.insert(0, str(script_dir))
-from project import manifest_path as resolve_manifest_path, work_name
+from project import (
+    filter_work_repos,
+    git_repos,
+    is_no_repo_work,
+    load_work_meta,
+    manifest_entries,
+    manifest_path as resolve_manifest_path,
+    work_name,
+)
 
 current_work = work_name(home_root)
+work_meta = load_work_meta(current_work, home_root)
+no_repo_work = is_no_repo_work(work_meta)
+
 manifest_path = resolve_manifest_path(current_work, home_root)
 if not manifest_path.exists():
-    print(f"{RED}Missing {manifest_path}. Follow the setup checklist in README.md to configure repos.{RESET}", file=sys.stderr)
-    sys.exit(1)
+    if no_repo_work:
+        manifest = {"resources": []}
+    else:
+        print(f"{RED}Missing {manifest_path}. Follow the setup checklist in README.md to configure repos.{RESET}", file=sys.stderr)
+        sys.exit(1)
+else:
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        print(f"{YELLOW}无法解析清单 {manifest_path}：{exc}{RESET}", file=sys.stderr)
+        sys.exit(0)
+    if not isinstance(manifest, dict):
+        print(f"{YELLOW}清单格式无效：{manifest_path}（顶层须为 JSON 对象）{RESET}", file=sys.stderr)
+        sys.exit(0)
 
-manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-repos = manifest.get("repos") or []
+
+def has_required_fields(item: object) -> bool:
+    if not isinstance(item, dict):
+        return False
+    return all(isinstance(item.get(k), str) and item[k].strip() for k in ("alias", "name", "mode", "path"))
+
+
+raw_entries = manifest_entries(manifest)
+all_entries = []
+for entry in raw_entries:
+    if has_required_fields(entry):
+        all_entries.append(entry)
+    else:
+        print(f"{YELLOW}跳过字段不完整的资源条目：{entry!r}{RESET}", file=sys.stderr)
+
+repos = filter_work_repos(
+    [item for item in git_repos(manifest) if has_required_fields(item)],
+    work_meta,
+)
+explicit_res = work_meta.get("resources") if isinstance(work_meta.get("resources"), list) else None
+other_resources = [
+    item for item in all_entries
+    if item.get("kind", "git") != "git" and (explicit_res is None or item.get("alias") in explicit_res)
+]
+
+
+def print_non_git_resources(items: list[dict]) -> None:
+    print(f"{BOLD}{'ALIAS':<12}{'KIND':<8}{'MODE':<11}{'NAME':<28}{'STATE':<12}PATH{RESET}")
+    print("-" * 100)
+    for item in items:
+        path = Path(item["path"])
+        exists = path.is_dir() and not path.is_symlink()
+        state = (GREEN + "ok" + RESET) if exists else (RED + "MISSING" + RESET)
+        print(f"{CYAN}{item['alias']:<12}{RESET}{item.get('kind', 'dir'):<8}{item['mode']:<11}{item['name']:<28}{state:<21}{path}")
+
+
 if not repos:
+    if other_resources:
+        print_non_git_resources(other_resources)
+        sys.exit(0)
+    if no_repo_work:
+        print(f"{DIM}当前 Work（{current_work}）为无 Git 仓库模式，未配置代码仓或外部资源。{RESET}")
+        sys.exit(0)
     print(f"{RED}No repositories configured in {manifest_path}. Follow the setup checklist in README.md.{RESET}", file=sys.stderr)
     sys.exit(1)
 
@@ -82,8 +145,6 @@ print(f"{BOLD}{'ALIAS':<10}{'MODE':<11}{'REPOSITORY':<32}{'WT':<5}{'BRANCH':<32}
 print("-" * 135)
 missing_envs = []
 for item in repos:
-    if "WF_ALIASES" in os.environ and item["alias"] not in json.loads(os.environ["WF_ALIASES"]):
-        continue
     name, mode = item["name"], item["mode"]
     path = Path(item["path"])
     prefix = f"{CYAN}{item['alias']:<10}{RESET}{mode:<11}{name:<32}"
@@ -112,6 +173,9 @@ for item in repos:
             print(f"{DIM}    {tree}{RESET}")
 
 print(f"\n{DIM}上游差异基于本地跟踪引用，未联网更新。M 为变更项，U 为未跟踪文件。{RESET}")
+if other_resources:
+    print()
+    print_non_git_resources(other_resources)
 if missing_envs:
     print(f"{YELLOW}缺少工作空间环境配置：{', '.join(missing_envs)}{RESET}")
 PY

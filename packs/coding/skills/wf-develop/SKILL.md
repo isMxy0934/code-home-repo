@@ -32,7 +32,7 @@ description: "在主力业务仓创建独立 Git worktree，开展功能开发�
    - **极简实现阶梯（动笔前先过滤冗余）**：依次问一遍 ① 这段改动真有必要吗（YAGNI）→ ② 仓内已有可复用实现/组件吗 → ③ 标准库、框架或引擎原生能力能直接搞定吗 → ④ 现有依赖能覆盖吗 → ⑤ 能用更直接的最小改动完成吗，停在最早满足需求的一层；**绝不以牺牲错误校验、幂等保护、安全与可读性为代价**。
    - 严禁修改、读取或提交任何 `.env*` 或密钥文件。
    - **多 Agent 协同（按需拆分）**：文案、小改和常规 Bug 默认单 Agent；存在互不覆盖的跨仓范围、可并行验证或需独立审查时再拆分。主 Agent 明确接口契约与验收条件，统一归并决定并按最新 `--rev` 回写 Task（冲突先重读，禁覆盖）；共享环境写操作由单一执行者负责。
-   - **审查与门禁可并行（委托 `wf-code-review` 与 `wf-test`）**：提交候选版本后，可并行或先审后测——通过 `wf-code-review` 启动独立盲审并通过 `./wf task advance --review pass --tree` 绑定提交与基线，通过 `wf-test` 跑完整模块门禁（有效凭据可复用，同版重测不清除审查）；页面或端到端验收可在编译通过后与 `wf-verify-local` 并行。
+   - **审查与门禁可并行（委托 `wf-code-review` 与 `wf-test`）**：提交候选版本后，可并行或先审后测——先通过 `./wf context --task <ID> --tree <PATH>` 获取待审目标 `review_target.binding_id` 与所需轮数，再通过 `wf-code-review` 启动独立盲审并逐轮执行 `./wf task advance <ID> --rev <REV> --tree <PATH> --review pass|blocked --reviewer <会话ID> --review-of <binding_id>`；同时通过 `wf-test` 跑完整模块门禁（有效凭据可复用，同版重测不清除审查）；页面或端到端验收可在编译通过后与 `wf-verify-local` 并行。
 
 4. **基于证据的修复与停止边界**
    - 仅在已授权开发或修复的任务中，处理本次改动引入或明确获准修复的问题，不得削弱断言或缩小门禁范围。

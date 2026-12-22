@@ -24,11 +24,17 @@ class Doctor:
         self.root = root.resolve()
         self.work = work_name(self.root)
         self.env = self.root / "work" / self.work / "env"
-        self.manifest_rel = f"work/{self.work}/config/repos.json"
-        self.aliases = json.loads(os.environ["WF_ALIASES"]) if "WF_ALIASES" in os.environ else None
         self.errors, self.warnings = [], []
         self.repos = {}
+        self.dir_resources = {}
         self.skills = {}
+        self.core_skills = {}
+        res_rel = f"work/{self.work}/config/resources.json"
+        repo_rel = f"work/{self.work}/config/repos.json"
+        self.manifest_rel = res_rel if (self.root / res_rel).is_file() else repo_rel
+        self.work_meta = self.config(f"work/{self.work}/config/work.json") if (
+            self.root / f"work/{self.work}/config/work.json").is_file() else {}
+        self.aliases = json.loads(os.environ["WF_ALIASES"]) if "WF_ALIASES" in os.environ else None
 
     def read(self, name):
         try:
@@ -51,44 +57,96 @@ class Doctor:
             self.errors.append(f"{name} 格式错误 ({exc})")
         return {}
 
+    def _check_workflow_skills(self, wf, label, work_ctx, wf_packs, wf_core):
+        for tname, tspec in wf.task_types.items():
+            for sname, sspec in tspec.stages.items():
+                for skill_name in sspec.skills:
+                    try:
+                        hit = wf_packs.resolve_skill_path(skill_name, work_ctx, root=self.root)
+                    except wf_core.Error as exc:
+                        self.errors.append(f"{label} ({tname}/{sname}) Skill {skill_name} 校验失败：{exc}")
+                        continue
+                    if hit is None:
+                        self.errors.append(f"{label} ({tname}/{sname}) 引用了不存在的 Skill：{skill_name}")
+
     def check_manifest(self):
-        config = self.config(self.manifest_rel)
-        for key in ("baseDir", "worktreeBaseDir"):
-            if not isinstance(config.get(key), str) or not Path(config[key]).is_absolute():
-                self.errors.append(f"{self.manifest_rel} {key} 需要绝对路径")
-        wf_cfg = self.config("scripts/workflow.json") if (self.root / "scripts/workflow.json").is_file() else {}
+        # 校验当前 Work 的声明式 workflow.json 与 Pack 合法性（含不可降级门禁与 Skill 存在性）
+        from workflow import core as wf_core, packs as wf_packs
+        work_ctx = {**self.work_meta, "name": self.work}
+        try:
+            wf = wf_packs.resolve_workflow(work_ctx, root=self.root)
+            self._check_workflow_skills(wf, f"work/{self.work} workflow.json", work_ctx, wf_packs, wf_core)
+        except wf_core.Error as exc:
+            self.errors.append(f"work/{self.work} workflow.json 校验失败：{exc}")
+
+        packs_root = self.root / "packs"
+        if packs_root.is_dir() and not packs_root.is_symlink():
+            for pdir in sorted(packs_root.iterdir()):
+                if not pdir.is_dir() or pdir.is_symlink() or pdir.name.startswith("."):
+                    continue
+                wf_file = pdir / "workflow.json"
+                if not wf_file.exists() and not wf_file.is_symlink():
+                    continue
+                try:
+                    pwf = wf_packs.pack_workflow(pdir.name, root=self.root)
+                    self._check_workflow_skills(pwf, f"packs/{pdir.name}/workflow.json",
+                                                {"pack": pdir.name}, wf_packs, wf_core)
+                except wf_core.Error as exc:
+                    self.errors.append(f"packs/{pdir.name}/workflow.json 校验失败：{exc}")
+
+        no_repo_work = isinstance(self.work_meta.get("repos"), list) and len(self.work_meta["repos"]) == 0
+        has_manifest = (self.root / self.manifest_rel).is_file()
+        config = self.config(self.manifest_rel) if has_manifest else {}
+        pack_name = (self.work_meta.get("pack") or "coding") if isinstance(self.work_meta, dict) else "coding"
+        wf_cfg = self.config("scripts/workflow.json") if (pack_name == "coding" and (self.root / "scripts/workflow.json").is_file()) else {}
         self.commands = wf_cfg.get("workflowCommands", config.get("workflowCommands", {}))
         if not isinstance(self.commands, dict):
             self.errors.append("workflowCommands 应按工作流列出必需命令")
             self.commands = {}
+        if no_repo_work and not has_manifest:
+            return
+        for key in ("baseDir", "worktreeBaseDir"):
+            if key in config or not no_repo_work:
+                if not isinstance(config.get(key), str) or not Path(config[key]).is_absolute():
+                    self.errors.append(f"{self.manifest_rel} {key} 需要绝对路径")
         policy = config.get("branchPolicy", {})
-        if not isinstance(config.get("repos"), list) or not config["repos"]:
+        entries = config.get("resources") if "resources" in config else config.get("repos")
+        if not isinstance(entries, list) or (not entries and not no_repo_work):
             self.errors.append(f"{self.manifest_rel} 缺少仓库列表")
             return
         keys, paths = set(), set()
-        for i, repo in enumerate(config["repos"]):
+        for i, repo in enumerate(entries):
             if not isinstance(repo, dict) or not all(identifier(repo.get(k)) for k in ("name", "alias")):
                 self.errors.append(f"repos[{i}] 缺少有效的 name 或 alias")
                 continue
             name, alias = repo["name"], repo["alias"]
+            kind = repo.get("kind", "git")
+            if kind not in ("git", "dir"):
+                self.errors.append(f"{name} kind 应为 git 或 dir")
             if keys & {name, alias}:
                 self.errors.append(f"{name} 仓库名或别名冲突 ({alias})")
             keys.update((name, alias))
-            self.repos[name] = repo
             if repo.get("mode") not in ("active", "reference"):
                 self.errors.append(f"{name} mode 应为 active 或 reference")
-            for key in ("remote", "defaultBranch", "path"):
+            path = repo.get("path")
+            if not isinstance(path, str) or not path.strip():
+                self.errors.append(f"{name} 缺少 path")
+            else:
+                if "\0" in path or not Path(path).is_absolute() or os.path.normpath(path) in paths:
+                    self.errors.append(f"{name} path 非绝对路径或重复")
+                paths.add(os.path.normpath(path))
+            if kind != "git":
+                if kind == "dir":
+                    self.dir_resources[name] = repo
+                continue
+            self.repos[name] = repo
+            for key in ("remote", "defaultBranch"):
                 if not isinstance(repo.get(key), str) or not repo[key].strip():
                     self.errors.append(f"{name} 缺少 {key}")
             branch = repo.get("defaultBranch")
             if isinstance(branch, str) and ("\0" in branch or branch.startswith("-") or subprocess.run(
                     ["git", "check-ref-format", "refs/heads/" + branch], capture_output=True).returncode):
                 self.errors.append(f"{name} defaultBranch 无效")
-            path = repo.get("path")
-            if isinstance(path, str):
-                if "\0" in path or not Path(path).is_absolute() or os.path.normpath(path) in paths:
-                    self.errors.append(f"{name} path 非绝对路径或重复")
-                paths.add(os.path.normpath(path))
             context = repo.get("contextFiles")
             if not strings(context) or any(Path(f).is_absolute() or ".." in Path(f).parts for f in context):
                 self.errors.append(f"{name} contextFiles 需要仓库内的相对路径列表")
@@ -130,22 +188,47 @@ class Doctor:
             if not (path / file).is_file():
                 self.errors.append(f"{name} 缺少上下文文件 {file}")
 
-    def check_docs(self):
-        docs = {"AGENTS.md": self.read("AGENTS.md"), "README.md": self.read("README.md")}
-        skills = self.root / ".agents/skills"
-        for folder in sorted(skills.glob("wf-*")):
-            if folder.is_dir() and not (folder / "SKILL.md").is_file():
-                self.errors.append(f"{folder.name} 缺少 SKILL.md")
-        for path in sorted(skills.glob("*/SKILL.md")):
-            name = path.parent.name
-            key = str(path.relative_to(self.root))
+    def _check_skill_root(self, base, docs, *, register_core=False, register=False):
+        if base.is_symlink():
+            self.errors.append(f"{base.relative_to(self.root)} 包含软链接")
+            return
+        if not base.is_dir():
+            return
+        for folder in sorted(base.iterdir()):
+            if folder.name.startswith("."):
+                continue
+            if folder.is_symlink():
+                self.errors.append(f"{folder.relative_to(self.root)} 包含软链接")
+                continue
+            if not folder.is_dir():
+                continue
+            skill_md = folder / "SKILL.md"
+            if not skill_md.is_file():
+                if not register_core or folder.name.startswith("wf-"):
+                    self.errors.append(f"{folder.relative_to(self.root)} 缺少 SKILL.md")
+                continue
+            name = folder.name
+            key = str(skill_md.relative_to(self.root))
             text = docs[key] = self.read(key)
             head = re.match(r"^---\n(.*?)\n---(?:\n|$)", text, re.S)
             fields = re.findall(r"^(name|description):[ \t]*(.*)$", head[1] if head else "", re.M)
             data = {k: v.strip().strip("\"'") for k, v in fields}
             if len(fields) != 2 or data.get("name") != name or not data.get("description"):
                 self.errors.append(f"{key} 元数据 name / description 缺失、重复或目录名不符")
-            self.skills[name] = key
+            if register_core:
+                self.core_skills[name] = key
+            if register_core or register:
+                self.skills[name] = key
+
+    def check_docs(self):
+        docs = {"AGENTS.md": self.read("AGENTS.md"), "README.md": self.read("README.md")}
+        self._check_skill_root(self.root / ".agents/skills", docs, register_core=True)
+        packs_root = self.root / "packs"
+        if packs_root.is_dir() and not packs_root.is_symlink():
+            for pdir in sorted(packs_root.iterdir()):
+                if pdir.is_dir() and not pdir.is_symlink() and not pdir.name.startswith("."):
+                    self._check_skill_root(pdir / "skills", docs, register=True)
+        self._check_skill_root(self.root / "work" / self.work / "skills", docs, register=True)
         for name, commands in self.commands.items():
             if name not in self.skills:
                 self.errors.append(f"workflowCommands 引用了不存在的工作流 {name}")
@@ -159,12 +242,24 @@ class Doctor:
                 r"(?<![\w./-])(?:\./)?" + re.escape(cmd) + r"(?![\w./-])", body)]
             if missing:
                 self.errors.append(f"{key} 缺少必需命令 {', '.join(missing)}")
-        if not self.skills:
+        if not self.core_skills:
             self.errors.append(".agents/skills 未找到工作流")
         docs[".agents/rules/core-workflow.md"] = self.read(".agents/rules/core-workflow.md")
         rules_rel = f"work/{self.work}/config/rules.md"
         if (self.root / rules_rel).exists():
             docs[rules_rel] = self.read(rules_rel)
+        pdir = self.root / "work/_personal"
+        if pdir.is_symlink():
+            self.errors.append("work/_personal 包含软链接")
+        else:
+            pr_path = pdir / "rules.md"
+            if pr_path.exists() or pr_path.is_symlink():
+                if pr_path.is_symlink() or not pr_path.is_file() or pr_path.resolve() != pr_path or pr_path.stat().st_nlink != 1:
+                    self.errors.append("work/_personal/rules.md 不是普通文件或包含软/硬链接")
+                else:
+                    pr_text = self.read("work/_personal/rules.md")
+                    if pr_text and len(pr_text.splitlines()) > 60:
+                        self.warnings.append("work/_personal/rules.md 超过 60 行，建议精简并把具体经验沉淀到 Case 或 Skill")
         for path in self.env.glob("README.md"):
             key = str(path.relative_to(self.root))
             docs[key] = self.read(key)
@@ -250,7 +345,7 @@ class Doctor:
                         continue
                     if not (self.root / key).parent.joinpath(link.split("#")[0]).exists():
                         self.errors.append(f"{source} 本地链接失效 {link}")
-                for ref in re.findall(r"(?<![\w/-])(?:\./)?((?:scripts|work|\.agents)/[\w./-]+\.(?:md|sh|py|json))\b", line):
+                for ref in re.findall(r"(?<![\w/-])(?:\./)?((?:scripts|work|packs|\.agents)/[\w./-]+\.(?:md|sh|py|json))\b", line):
                     if "..." in ref or re.match(r"^work/[^/]+/env/.+/logs/", ref):
                         continue
                     if not (self.root / ref).is_file():
@@ -309,6 +404,13 @@ class Doctor:
             for repo in self.repos.values():
                 if self.aliases is None or repo["alias"] in self.aliases:
                     self.check_local(repo)
+            explicit_res = self.work_meta.get("resources") if isinstance(self.work_meta.get("resources"), list) else None
+            for res in self.dir_resources.values():
+                if explicit_res is not None and res["alias"] not in explicit_res:
+                    continue
+                path = Path(res["path"])
+                if path.is_symlink() or not path.is_dir():
+                    self.errors.append(f"{res['name']} 本地资源目录缺失或不可用 ({path})")
         return dict(repos=len(self.repos), skills=len(self.skills), errors=self.errors, warnings=self.warnings)
 
 

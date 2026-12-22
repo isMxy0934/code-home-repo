@@ -26,29 +26,37 @@ CYAN = "\033[36m"
 script_dir = Path(sys.argv[1])
 home_root = Path(sys.argv[2])
 sys.path.insert(0, str(script_dir))
-from project import manifest_path as resolve_manifest_path
+from project import (
+    filter_work_repos,
+    git_repos,
+    is_no_repo_work,
+    load_work_meta,
+    manifest_path as resolve_manifest_path,
+    work_name,
+)
 
 try:
-    manifest_path = resolve_manifest_path(root=home_root)
+    current_work = work_name(home_root)
+    manifest_path = resolve_manifest_path(current_work, home_root)
 except ValueError as exc:
     print(f"{RED}{exc}{RESET}", file=sys.stderr)
     sys.exit(1)
+work_meta = load_work_meta(current_work, home_root)
+no_repo_work = is_no_repo_work(work_meta)
+
 if not manifest_path.exists():
-    print(f"{RED}Missing {manifest_path}. Follow the setup checklist in README.md to configure repos.{RESET}", file=sys.stderr)
-    sys.exit(1)
+    if no_repo_work:
+        manifest = {"resources": []}
+    else:
+        print(f"{RED}Missing {manifest_path}. Follow the setup checklist in README.md to configure repos.{RESET}", file=sys.stderr)
+        sys.exit(1)
+else:
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
-manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-repos = manifest.get("repos") or []
-if not repos:
-    print(f"{RED}No repositories configured in {manifest_path}. Follow the setup checklist in README.md.{RESET}", file=sys.stderr)
-    sys.exit(1)
-
-if "WF_ALIASES" in os.environ:
-    aliases = json.loads(os.environ["WF_ALIASES"])
-    repos = [repo for repo in repos if repo["alias"] in aliases]
-REPOS_BY_ALIAS = {r["alias"]: r for r in repos}
-REPOS_BY_NAME = {r["name"]: r for r in repos}
-WT_BASE = Path(manifest["worktreeBaseDir"])
+repos = filter_work_repos(git_repos(manifest), work_meta)
+REPOS_BY_ALIAS = {r["alias"]: r for r in repos if isinstance(r.get("alias"), str)}
+REPOS_BY_NAME = {r["name"]: r for r in repos if isinstance(r.get("name"), str)}
+WT_BASE = Path(manifest["worktreeBaseDir"]) if manifest.get("worktreeBaseDir") else None
 
 
 def require_writable(repo: dict, allow_reference: bool) -> None:
@@ -63,6 +71,9 @@ def resolve_repo(key: str) -> dict:
         return REPOS_BY_ALIAS[key]
     if key in REPOS_BY_NAME:
         return REPOS_BY_NAME[key]
+    if not repos:
+        print(f"{YELLOW}当前 Work（{current_work}）未配置 Git 仓库，无法执行 worktree 操作。{RESET}", file=sys.stderr)
+        sys.exit(1)
     print(f"{RED}Unknown repo alias/name: {key}{RESET}", file=sys.stderr)
     print(f"Available: {', '.join(REPOS_BY_ALIAS.keys())} (see {manifest_path})", file=sys.stderr)
     sys.exit(1)
@@ -119,7 +130,16 @@ def default_targets(include_all: bool) -> list[dict]:
 
 
 def cmd_list(target_alias: str | None, include_all: bool = False) -> None:
+    if not repos:
+        if target_alias:
+            resolve_repo(target_alias)
+        if no_repo_work:
+            print(f"{YELLOW}当前 Work（{current_work}）未配置 Git 仓库，无可用 worktree。{RESET}")
+            return
+        print(f"{RED}No repositories configured in {manifest_path}. Follow the setup checklist in README.md.{RESET}", file=sys.stderr)
+        sys.exit(1)
     targets = [resolve_repo(target_alias)] if target_alias else default_targets(include_all)
+    failed_code = 0
     for r in targets:
         p = Path(r["path"])
         mode_tag = "" if r.get("mode") == "active" else f" {YELLOW}[ref]{RESET}"
@@ -128,12 +148,19 @@ def cmd_list(target_alias: str | None, include_all: bool = False) -> None:
             print(f"  {RED}(missing at {p}; check {manifest_path} or clone {r.get('remote', '')}){RESET}\n")
             continue
         res = run_git(p, ["worktree", "list"], capture=True)
+        if res.returncode != 0:
+            err_msg = (res.stderr or res.stdout or "").strip()
+            print(f"{RED}git worktree list failed for {r['alias']} (exit={res.returncode}): {err_msg}{RESET}", file=sys.stderr)
+            failed_code = res.returncode
+            continue
         for line in res.stdout.splitlines():
             if "prunable" in line:
                 print(f"  {YELLOW}{line}{RESET}")
             else:
                 print(f"  {line}")
         print()
+    if failed_code:
+        sys.exit(failed_code)
 
 
 def cmd_add(
@@ -185,6 +212,8 @@ def cmd_add(
     if not local_exists and not remote_exists and not allow_branch_name:
         validate_new_branch(branch, r)
 
+    if WT_BASE is None:
+        sys.exit(f"{manifest_path} 缺少 worktreeBaseDir 配置，无法创建工作树。")
     target_dir = WT_BASE / r["name"] / sanitize_branch(branch)
     target_dir.parent.mkdir(parents=True, exist_ok=True)
 
@@ -280,6 +309,14 @@ def cmd_remove(alias: str, target: str, force: bool, allow_reference: bool) -> N
 
 
 def cmd_prune(alias: str | None, include_all: bool, allow_reference: bool) -> None:
+    if not repos:
+        if alias:
+            resolve_repo(alias)
+        if no_repo_work:
+            print(f"{YELLOW}当前 Work（{current_work}）未配置 Git 仓库，无需清理 worktree。{RESET}")
+            return
+        print(f"{RED}No repositories configured in {manifest_path}. Follow the setup checklist in README.md.{RESET}", file=sys.stderr)
+        sys.exit(1)
     targets = [resolve_repo(alias)] if alias else default_targets(include_all)
     # 批量操作先检查全部权限，避免只执行了一半才发现无权操作。
     for repo in targets:

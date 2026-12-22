@@ -36,8 +36,19 @@ def discover_works(root=ROOT):
                     and isinstance(meta.get("repos"), list)
                     and all(isinstance(alias, str) for alias in meta["repos"])
                     and len(meta["repos"]) == len(set(meta["repos"]))
+                    and ("resources" not in meta or (
+                        isinstance(meta["resources"], list)
+                        and all(isinstance(alias, str) for alias in meta["resources"])
+                        and len(meta["resources"]) == len(set(meta["resources"]))
+                    ))
+                    and ("pack" not in meta or (
+                        isinstance(meta["pack"], str)
+                        and bool(re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", meta["pack"]))
+                    ))
                     and isinstance(meta.get("env", {}), dict)):
-                repos_cfg = entry / "config/repos.json"
+                declared_aliases = [*meta["repos"], *meta.get("resources", [])]
+                res_cfg = entry / "config/resources.json"
+                repos_cfg = res_cfg if (res_cfg.exists() or res_cfg.is_symlink()) else (entry / "config/repos.json")
                 if repos_cfg.exists() or repos_cfg.is_symlink():
                     if repos_cfg.is_symlink() or not repos_cfg.is_file():
                         continue
@@ -47,10 +58,17 @@ def discover_works(root=ROOT):
                         index = catalog_index(json.loads(repos_cfg.read_text(encoding="utf-8")))
                     except (Error, OSError, ValueError):
                         continue
-                    if any(not isinstance(alias, str) or index.get(alias, {}).get("alias") != alias
+                    if any(not isinstance(alias, str)
+                           or index.get(alias, {}).get("alias") != alias
+                           or index.get(alias, {}).get("kind", "git") != "git"
                            for alias in meta["repos"]):
                         continue
-                elif meta["repos"]:
+                    if any(not isinstance(alias, str)
+                           or index.get(alias, {}).get("alias") != alias
+                           or index.get(alias, {}).get("kind", "git") == "git"
+                           for alias in meta.get("resources", [])):
+                        continue
+                elif declared_aliases:
                     continue
                 active.append(entry.name)
         else:
@@ -77,16 +95,61 @@ def work_name(root=ROOT):
 
 
 def manifest_path(work=None, root=ROOT):
-    return Path(root) / "work" / (work or work_name(root)) / "config/repos.json"
+    w = work or work_name(root)
+    res = Path(root) / "work" / w / "config/resources.json"
+    if res.is_file() or res.is_symlink():
+        return res
+    return Path(root) / "work" / w / "config/repos.json"
 
 
 def load_manifest(work=None, root=ROOT):
     return json.loads(manifest_path(work, root).read_text(encoding="utf-8"))
 
 
+def manifest_entries(manifest):
+    if not isinstance(manifest, dict):
+        return []
+    entries = manifest.get("resources") if "resources" in manifest else manifest.get("repos", [])
+    return entries if isinstance(entries, list) else []
+
+
+def git_repos(manifest):
+    return [r for r in manifest_entries(manifest) if isinstance(r, dict) and r.get("kind", "git") == "git"]
+
+
+def load_work_meta(work, root=ROOT):
+    cfg = Path(root) / "work" / work / "config/work.json"
+    if cfg.is_file() and not cfg.is_symlink():
+        try:
+            data = json.loads(cfg.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except (OSError, ValueError):
+            pass
+    return {}
+
+
+def is_no_repo_work(work_meta):
+    return isinstance(work_meta.get("repos"), list) and len(work_meta["repos"]) == 0
+
+
+def filter_work_repos(repos, work_meta, env=None):
+    env = os.environ if env is None else env
+    if "WF_ALIASES" in env:
+        try:
+            allowed = set(json.loads(env["WF_ALIASES"]))
+        except (ValueError, TypeError):
+            allowed = set()
+        return [r for r in repos if r.get("alias") in allowed]
+    if isinstance(work_meta.get("repos"), list):
+        allowed = set(work_meta["repos"])
+        return [r for r in repos if r.get("alias") in allowed]
+    return list(repos)
+
+
 def repository(key, work=None, root=ROOT):
     manifest = load_manifest(work, root)
-    matches = [r for r in manifest["repos"] if key in (r["name"], r["alias"])]
+    matches = [r for r in git_repos(manifest) if key in (r["name"], r["alias"])]
     if len(matches) != 1 or matches[0]["mode"] != "active":
         raise ValueError(f"无法唯一确定主力仓，请检查 {manifest_path(work, root)}")
     repo = dict(matches[0])

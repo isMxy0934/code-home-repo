@@ -23,6 +23,19 @@ def git(path, *args):
         "user.email=test@example.org", "-c", "commit.gpgsign=false", *args], text=True).strip()
 
 
+def strip_pack_skills(home):
+    wf_file = home / "packs/coding/workflow.json"
+    if wf_file.is_file():
+        data = json.loads(wf_file.read_text(encoding="utf-8"))
+        for tcfg in data.get("task_types", {}).values():
+            for scfg in tcfg.get("stages", {}).values():
+                scfg.pop("skills", None)
+        wf_file.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    skills_dir = home / "packs/coding/skills"
+    if skills_dir.exists():
+        shutil.rmtree(skills_dir)
+
+
 class Sandbox(unittest.TestCase):
     WORK = "demo"
 
@@ -37,6 +50,7 @@ class Sandbox(unittest.TestCase):
         self.scripts = self.home / "scripts"
         self.runner = self.home / "work" / self.WORK / "env/demo/local/test.sh"
         shutil.copytree(ROOT / "scripts", self.scripts, ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(ROOT / "packs/coding", self.home / "packs/coding", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         self.entry = dict(alias="api", name="demo", path=str(self.repo), mode="active",
                           stack="Python", defaultBranch="main", remote=str(self.remote),
                           contextFiles=["GUIDE.md"], testPhases=["pytest"])
@@ -331,6 +345,7 @@ class Doctor(Sandbox):
     def setUp(self):
         super().setUp()
         (self.scripts / "workflow.json").unlink(missing_ok=True)
+        strip_pack_skills(self.home)
         write(self.home / "AGENTS.md", "# Home Repo\n通过 `./wf repo list` 查询仓库。\n")
         write(self.home / "README.md", "见 [入口](AGENTS.md) 和 `wf-demo`")
         write(self.home / ".agents/skills/wf-demo/SKILL.md",
@@ -474,9 +489,14 @@ class UnifiedGate(Sandbox):
         shutil.copy2(ROOT / "wf", self.home)
         work = self.home / "work" / self.WORK / "config/work.json"
         write(work, json.dumps(dict(schema=1, name=self.WORK, status="active", rev=1, repos=["api"])))
-        self.command(self.home / "wf", "task", "create", "--title", "测试", "--repo", "api", "--branch", "topic")
+        created = json.loads(
+            self.command(self.home / "wf", "task", "create", "--title", "测试", "--repo", "api", "--branch", "topic").stdout
+        )["result"]
+        bid = json.loads(
+            self.command(self.home / "wf", "context", "--task", created["id"], "--tree", self.tree).stdout
+        )["result"]["review_target"]["binding_id"]
         for action in ("run", "check", "push"):
-            args = ["--review", "pass"] if action == "run" else []
+            args = ["--review", "pass", "--reviewer", "host:rev-a", "--review-of", bid] if action == "run" else []
             response = self.command(self.home / "wf", "gate", action, "api", self.tree, *args)
             proof = json.loads(response.stdout)["result"]
             self.assertEqual(proof["sha"], git(self.tree, "rev-parse", "HEAD"))

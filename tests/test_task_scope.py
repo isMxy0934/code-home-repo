@@ -30,23 +30,25 @@ class TaskScope(CLI):
         path = self.home / "config/reviews" / (uid + ".json")
         path.parent.mkdir()
         path.write_text(json.dumps({"digest": review}))
-        self.call("task", "advance", uid, "--rev", 2, "--pr", 123, "--next", "核对")
+        self.call("task", "advance", uid, "--rev", 2, "--pr", 123)
         self.assertTrue(self.call(*check)["ready"])
         self.call("task", "link", uid, "--link", b, "--rev", 3)
         pending = self.call(*check, code=4)
         self.assertEqual(pending["evidence"], {a: first["id"]})
-        self.assertEqual(pending["gaps"], [b + ":missing_evidence"])
+        self.assertCountEqual(pending["gaps"], [b + ":missing_evidence", "missing_code_review"])
         self.call(*args, b, data={"samples": {b: SAMPLE}})
+        self.call("task", "advance", uid, "--rev", 4, *self.review_flags(uid, reviewer="host:scope-b"))
         self.assertNotEqual(self.call(*check, code=4)["review_digest"], review)
         cid = b.split("@")[0]
         self.call("case", "revise", cid, "--rev", 2, data={"body": "新版"})
         self.call("case", "publish", cid, "--rev", 3)
         advance = ("task", "advance", uid)
-        self.call(*advance, "--rev", 4, "--case", a, "--case", cid + "@2")
-        self.assertEqual(self.call(*check, code=4)["gaps"], [cid + "@2:missing_evidence"])
-        self.call(*advance, "--rev", 5, "--case", a)
+        self.call(*advance, "--rev", 5, "--case", a, "--case", cid + "@2")
+        self.assertCountEqual(self.call(*check, code=4)["gaps"], [cid + "@2:missing_evidence", "missing_code_review"])
+        self.call(*advance, "--rev", 6, "--case", a)
+        self.call("task", "advance", uid, "--rev", 7, *self.review_flags(uid, reviewer="host:scope-a"))
         self.assertNotEqual(self.call(*check, code=4)["review_digest"], review)
-        for rev, flag, value in ((6, "--acceptance", "新标准"), (7, "--env", "test"), (8, "--candidate", "other")):
+        for rev, flag, value in ((8, "--acceptance", "新标准"), (9, "--env", "test"), (10, "--candidate", "other")):
             self.call(*advance, "--rev", rev, flag, value)
             self.assertEqual(self.call(*check, code=4)["evidence"], {})
             self.call(*args, a, data={"samples": {a: SAMPLE}})
@@ -81,7 +83,7 @@ class TaskScope(CLI):
         old = self.call(*args)["id"]
         tree = self.gate_fixture()
         uid = self.task("--link", old, "--branch", "demo")["id"]
-        self.call("gate", "run", "backend", tree, "--review", "pass")
+        self.call("gate", "run", "backend", tree, *self.review_flags(uid, tree))
         self.call("task", "complete", uid, "--rev", 2)
         close = ("--status", "resolved", "--reason", "已交付", "--rev", 1)
         self.call("issue", "decide", old, *close)
@@ -154,7 +156,7 @@ class TaskScope(CLI):
         issue2 = self.call("issue", "record", "--repo", "backend", "--title", "本地交付异常", "--priority", "P2")["id"]
         tree = self.gate_fixture()
         tid2 = self.task("--link", issue2, "--branch", "demo", title="本地交付任务")["id"]
-        self.call("gate", "run", "backend", tree, "--review", "pass")
+        self.call("gate", "run", "backend", tree, *self.review_flags(tid2, tree))
         self.call("task", "complete", tid2, "--rev", 2)
         # 篡改任务使证据不再 ready（删除对应 gate verify）
         gate_ver = self.call("task", "show", tid2)["gates"]["backend"]
@@ -214,7 +216,7 @@ class TaskScope(CLI):
     def test_expand_repo_and_review(self):
         backend, admin = self.gate_fixture(), self.gate_fixture("admin", "ui")
         uid = self.task("--branch", "demo")["id"]
-        self.call("gate", "run", "backend", backend, "--review", "pass")
+        self.call("gate", "run", "backend", backend, *self.review_flags(uid, backend))
         add = ("task", "advance", uid, "--add-repo")
         self.call(*add, "web", "--rev", 2, code=2, error="READ_ONLY")
         self.call(*add, "unknown", "--rev", 2, code=2, error="REPO_NOT_FOUND")
@@ -225,7 +227,8 @@ class TaskScope(CLI):
         self.assertNotIn("code_review", result)
         self.assertTrue(self.call(*add, "admin", "--rev", 3)["unchanged"])
         self.assertIn("admin:missing_gate", self.call("task", "check", uid, code=4)["gaps"])
-        self.call("gate", "run", "admin", admin, "--task", uid, "--review", "pass")
+        self.call("gate", "run", "admin", admin, "--task", uid,
+                  *self.review_flags(uid, f"backend={backend}", f"admin={admin}"))
         doc = self.call("task", "show", uid)
         self.assertEqual(set(doc["gates"]), {"backend", "admin"})
         self.assertTrue(doc["candidate"].startswith("build-"))

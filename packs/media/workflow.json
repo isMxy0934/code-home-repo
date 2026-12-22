@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "pack": "media",
+  "default_task_type": "content",
+  "entities": ["rules", "resource", "idea", "plan", "case", "task", "verify", "retro"],
+  "task_types": {
+    "content": {
+      "initial_stage": "briefing",
+      "requires_resource": false,
+      "default_acceptance": "大纲/脚本已确认、交付产物已锁定快照、质检用例全绿并经人工签收。",
+      "create_guards": ["no_duplicate_active_title"],
+      "create_prepare": ["init_task_defaults", "apply_acceptance"],
+      "complete_guards": ["no_blocker", "confirmed_plan", "artifact_digest", "checklist_pass", "human_signoff"],
+      "stages": {
+        "briefing": {
+          "label": "选题对齐",
+          "human_gate": true
+        },
+        "drafting": {
+          "label": "大纲与脚本",
+          "human_gate": true
+        },
+        "producing": {
+          "label": "自主制作",
+          "human_gate": false,
+          "enter_guards": ["confirmed_plan"]
+        },
+        "reviewing": {
+          "label": "质检与终审",
+          "human_gate": true,
+          "allow_complete": true,
+          "enter_prepare": ["pin_artifact_digest"]
+        },
+        "observing": {
+          "label": "发布后复盘",
+          "human_gate": false,
+          "allow_complete": true
+        }
+      }
+    },
+    "quick": {
+      "initial_stage": "active",
+      "requires_resource": false,
+      "default_acceptance": "完成轻量短文/动态终稿，锁定产物快照并记录终审结论。",
+      "create_guards": ["no_duplicate_active_title"],
+      "create_prepare": ["init_task_defaults", "apply_acceptance"],
+      "complete_guards": ["no_blocker", "artifact_digest", "conclusion"],
+      "stage_aliases": {
+        "producing": "active",
+        "reviewing": "active"
+      },
+      "stages": {
+        "active": {
+          "label": "进行中",
+          "allow_complete": true,
+          "enter_prepare": ["pin_artifact_digest"]
+        }
+      }
+    }
+  }
+}

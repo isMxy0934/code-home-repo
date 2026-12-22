@@ -1,21 +1,14 @@
 """业务写入只发布一个对象。关联从发起方记录，反向引用通过索引查询。"""
+import json
 import re
 from copy import deepcopy
 from uuid import uuid4
 
-from . import evidence, levels
-from .core import (CLOSED, Error, brief, digest, expected, fields, lines, now, require,
-                   text, without_private)
+from . import evidence, registry
+from .core import (CLOSED, ROOT, Error, brief, digest, expected, fields, lines, now, publish, read,
+                   require, safe, text, without_private)
 
 
-STAGES = {
-    "accepted": ("investigating", "designing", "implementing", "verifying"),
-    "investigating": ("designing", "implementing", "verifying"),
-    "designing": ("implementing", "verifying"),
-    "implementing": ("verifying",),
-    "verifying": ("implementing", "observing"),
-    "observing": ("implementing", "verifying"),
-}
 PREFIX = {"task": "TASK", "issue": "ISS", "plan": "PLAN", "case": "CASE",
           "verify": "VER", "idea": "IDEA", "feedback": "FB"}
 
@@ -37,13 +30,61 @@ def references(store, refs):
     return list(dict.fromkeys(linked))
 
 
+def _iter_markdown_lines(body):
+    """逐行扫描 Markdown 并标记围栏代码块（``` / ~~~），供目录与章节解析共用。"""
+    fence = None
+    offset = 0
+    for raw_line in (body or "").splitlines(keepends=True):
+        line = raw_line.rstrip("\r\n")
+        stripped = line.lstrip()
+        m_fence = re.match(r"^(`{3,}|~{3,})", stripped)
+        is_fence_line = False
+        if m_fence:
+            marker = m_fence.group(1)
+            if fence is None:
+                fence = (marker[0], len(marker))
+                is_fence_line = True
+            elif stripped.startswith(fence[0] * fence[1]) and stripped.strip(fence[0]).strip() == "":
+                fence = None
+                is_fence_line = True
+        yield offset, offset + len(raw_line), line, (is_fence_line or fence is not None)
+        offset += len(raw_line)
+
+
+def markdown_headings(body, limit=30):
+    """提取二级标题目录（跳过围栏代码块与空白标题），便于按需阅读。"""
+    headings = []
+    for _, _, line, in_fence in _iter_markdown_lines(body):
+        if in_fence:
+            continue
+        m_head = re.match(r"^##[ \t]+(.+?)[ \t]*$", line)
+        if m_head:
+            title = m_head.group(1).strip()
+            if title:
+                headings.append(title)
+                if len(headings) >= limit:
+                    break
+    return headings
+
+
 def section(body, name, replacement=None):
-    name = text(name)
-    match = re.search(r"^##[ \t]+" + re.escape(name) + r"[ \t]*\n(.*?)(?=^#{1,2} |\Z)", body, re.I | re.M | re.S)
-    require(match, "章节不存在。", "NOT_FOUND")
+    target = text(name).casefold()
+    start_body = None
+    end_body = len(body or "")
+    for line_start, line_end, line, in_fence in _iter_markdown_lines(body):
+        if in_fence:
+            continue
+        if start_body is None:
+            m_head = re.match(r"^##[ \t]+(.+?)[ \t]*$", line)
+            if m_head and m_head.group(1).strip().casefold() == target:
+                start_body = line_end
+        elif re.match(r"^#{1,2} ", line):
+            end_body = line_start
+            break
+    require(start_body is not None, "章节不存在。", "NOT_FOUND")
     if replacement is None:
-        return match[1].strip()
-    return body[:match.start(1)] + replacement.strip() + "\n\n" + body[match.end(1):]
+        return (body or "")[start_body:end_body].strip()
+    return (body or "")[:start_body] + replacement.strip() + "\n\n" + (body or "")[end_body:]
 
 
 def bind_task(store, doc, refs, suites, *, replace=False):
@@ -75,14 +116,8 @@ def extend_repos(store, doc, aliases):
     added = [alias for alias in dict.fromkeys(aliases) if alias not in doc["repos"]]
     if not added:
         return
-    if doc["type"] == "delivery":
-        active = {r["alias"] for r in store.repos if r["mode"] == "active"}
-        require(set(added) <= active, "参考仓不能加入交付范围。", "READ_ONLY")
-        # 保留已测试的各仓提交，组合候选必须等新仓门禁重新生成。
-        doc["candidate"] = None
-        doc.pop("code_review", None)
-        if doc.pop("deployment", None):
-            doc["acceptance_rev"] += 1
+    spec = registry.task_type_for(doc, store.work)
+    registry.run_extend_repos_hooks(store, doc, added, spec)
     if doc.get("branch"):
         for alias in doc["repos"]:
             doc.setdefault("branches", {}).setdefault(alias, doc["branch"])
@@ -92,60 +127,79 @@ def extend_repos(store, doc, aliases):
 
 
 def edit_task(store, doc, a):
+    if a.action == "deliver":
+        if doc["status"] == "cancelled":
+            raise Error("READ_ONLY", "已取消任务不可补充交付事实。")
+        require(doc["status"] == "done", "仅已完成（done）任务可通过 deliver 追加事后交付事实，活跃任务请使用 task advance。", "INVALID_STATE")
+        has_pr = getattr(a, "pr", None) is not None
+        has_conc = getattr(a, "conclusion", None) is not None
+        has_note = getattr(a, "note", None) is not None
+        require(has_pr or has_conc or has_note, "deliver 至少需要 --pr、--conclusion 或 --note 之一。")
+        if has_pr:
+            doc["pr"] = a.pr
+        if has_conc:
+            doc["conclusion"] = text(a.conclusion, 2048)
+        if has_note:
+            doc.setdefault("delivery_notes", []).append(dict(at=now(), note=text(a.note, 2048)))
+        return
     require(doc["status"] not in CLOSED, "已结束任务不可修改。", "READ_ONLY")
+    if a.action == "cancel":
+        doc.update(status="cancelled", reason=text(a.reason))
+        return
+    wf = registry.workflow_for(store.work)
+    spec = wf.task_type(doc["type"])
     if a.action == "complete":
-        levels.review(doc, a.review)
+        if getattr(a, "pr", None) is not None:
+            doc["pr"] = a.pr
+        if getattr(a, "conclusion", None) is not None:
+            doc["conclusion"] = text(a.conclusion, 2048)
+        registry.run_complete_hooks(store, doc, a, spec)
         outcome = evidence.check(store, doc)
         require(outcome["ready"], "验收条件未满足。", "INCOMPLETE", **outcome)
         doc["status"] = "done"
-        return
-    if a.action == "cancel":
-        doc.update(status="cancelled", reason=text(a.reason))
         return
     if a.action == "link":
         require(a.link or a.suite, "需要 --link 或 --suite。")
         bind_task(store, doc, a.link, a.suite)
         return
+    adv_ctx = dict(store=store, doc=doc, args=a, spec=spec, work=store.work)
     extend_repos(store, doc, a.add_repo)
     if a.case or a.suite:
         bind_task(store, doc, a.case, a.suite, replace=True)
-    if a.stage:
-        require(a.stage == doc["status"] or a.stage in STAGES[doc["status"]],
-                "不允许这一阶段转换。", "INVALID_STATE")
-        if a.stage != "observing" and doc.get("deployment"):
-            from . import delivery
-            dep = doc.pop("deployment")
-            restored = delivery.candidate_for(doc["repos"], doc.get("commits")) or dep.get("tested_candidate")
-            doc["candidate"] = restored
-            # 撤销部署也撤销时间窗，即使线上版本恰好等于受测提交。
-            doc["acceptance_rev"] += 1
-        doc["status"] = a.stage
-    if a.env and a.env != doc["env"]:
-        if doc.pop("deployment", None):
-            from . import delivery
-            doc["candidate"] = delivery.candidate_for(doc["repos"], doc.get("commits")) or doc.get("candidate")
-        doc["env"] = a.env
-        doc["acceptance_rev"] += 1
-    levels.classify(doc, a.level, a.risk, a.reason)
+    art_snap = getattr(a, "_artifact_snapshot", None)
+    if art_snap is not None:
+        registry.run_advance_hooks("before_artifact", adv_ctx)
+        require(not a.candidate, "--artifact 与 --candidate 不能在同一条 advance 命令中同时指定。")
     if a.pr is not None:
         doc["pr"] = a.pr
     if a.decision:
         doc["decisions"].append(text(a.decision, 2048))
-    for key in ("next", "blocker", "conclusion", "branch"):
+    for key in ("blocker", "conclusion", "branch"):
         value = getattr(a, key)
         if value is not None:
             doc[key] = "" if key == "blocker" and value == "" else text(value, 2048)
     if a.branch and doc.get("branches"):
         require(len(doc["repos"]) == 1 and a.branch == doc["branches"][doc["repos"][0]],
                 "分支与已绑定工作树不符。", "CONFLICT")
+    artifact_pinned = False
+    if a.stage:
+        stage_spec = spec.validate_transition(doc["status"], a.stage)
+        stage_ctx = dict(store=store, doc=doc, args=a, spec=spec, stage=stage_spec, work=store.work)
+        registry.run_guards(stage_spec.enter_guards, stage_ctx, scope="enter")
+        registry.run_advance_hooks("before_stage", adv_ctx)
+        doc["status"] = stage_spec.name
+        registry.run_prepares(stage_spec.enter_prepare, stage_ctx)
+        artifact_pinned = bool(stage_ctx.get("artifact_pinned"))
+    if a.env and a.env != doc["env"]:
+        registry.run_advance_hooks("on_env_change", adv_ctx)
+        doc["env"] = a.env
+        doc["acceptance_rev"] += 1
+    registry.run_advance_hooks("after_stage", adv_ctx)
     if a.candidate and a.candidate != doc.get("candidate"):
-        doc.pop("code_review", None)
-        doc.pop("gates", None)
-        doc.pop("commits", None)
-        doc.pop("baselines", None)
-        doc.pop("policies", None)
-        doc.pop("deployment", None)
-        doc.pop("gate_rechecks", None)
+        registry.run_advance_hooks("on_candidate_reset", adv_ctx)
+        doc.pop("artifacts", None)
+        doc.pop("artifact_digest", None)
+        doc.pop("artifact_files", None)
         doc["candidate"] = evidence.label(a.candidate)
         doc["candidate_reset"] = doc.get("candidate_reset", 0) + 1
         doc["acceptance_rev"] += 1
@@ -153,58 +207,9 @@ def edit_task(store, doc, a):
         doc.pop("default_acceptance", None)
         doc["acceptance"] = a.acceptance.strip()
         doc["acceptance_rev"] += 1
-    snapshot = getattr(a, "_review_snapshot", None)
-    if snapshot is not None:
-        from . import delivery
-        for alias, branch in snapshot["branches"].items():
-            delivery.bind(doc, alias, branch)
-        levels.classify(doc, risks=snapshot["risks"])
-        levels.review(doc, a.review, snapshot=snapshot)
-    else:
-        levels.review(doc, a.review)
-    if any(getattr(a, k, None) is not None for k in ("deployed_at", "deploy_version", "deploy_source", "deploy_note")):
-        from . import delivery
-        require(doc["type"] == "delivery" and doc["status"] == "observing" and doc["env"] == "prod",
-                "固定部署事实须在交付任务的 prod/observing 阶段执行。", "INVALID_STATE")
-        require(a.deployed_at and a.deploy_source, "固定部署事实必须同时提供 --deployed-at 与 --deploy-source。")
-        deployed_at = evidence.moment(a.deployed_at).isoformat()
-        source = text(a.deploy_source, 512)
-        note = text(a.deploy_note, 1024) if a.deploy_note is not None else None
-        require((doc.get("code_review") or {}).get("verdict") != "blocked",
-                "存在阻塞代码审查，不能固定或沿用部署凭据。", "INCOMPLETE")
-        require(not doc.get("gate_rechecks"), "门禁重测未通过，不能更新部署凭据。", "INCOMPLETE")
-        prev_dep = doc.get("deployment")
-        prev_valid = delivery.has_verified_deployment(store, doc)
-        if prev_valid:
-            tested_candidate = prev_dep["tested_candidate"]
-            tested_commits = dict(prev_dep["tested_commits"])
-            base_gates = dict(prev_dep["gates"])
-            base_review = deepcopy(prev_dep["code_review"])
-        else:
-            check_doc = deepcopy(doc)
-            check_doc.pop("deployment", None)
-            deploy_gaps = []
-            delivery.check(store, check_doc, deploy_gaps)
-            require(not deploy_gaps, "进入生产观察固定交付依据前，必须完成各仓有效门禁与代码审查。",
-                    "INCOMPLETE", gaps=deploy_gaps)
-            tested_candidate = delivery.candidate_for(doc["repos"], doc.get("commits")) or doc.get("candidate")
-            require(tested_candidate, "缺少已测试的候选版本。", "INCOMPLETE")
-            tested_commits = dict(doc.get("commits", {}))
-            base_gates = dict(doc.get("gates", {}))
-            base_review = deepcopy(doc.get("code_review"))
-        deploy_version = evidence.label(a.deploy_version) if a.deploy_version else tested_candidate
-        if deploy_version != tested_candidate:
-            require(note, "部署版本与受测版本不一致时，必须通过 --deploy-note 说明映射依据。")
-        new_dep = dict(version=deploy_version, at=deployed_at, source=source, note=note,
-                       tested_candidate=tested_candidate, tested_commits=tested_commits,
-                       gates=base_gates, code_review=base_review, verified_at=now())
-        changed = (not prev_dep or not prev_valid or prev_dep.get("version") != deploy_version
-                   or evidence.moment(prev_dep["at"]) != evidence.moment(deployed_at)
-                   or prev_dep.get("source") != source or prev_dep.get("note") != note)
-        if changed:
-            doc["deployment"] = new_dep
-            doc["candidate"] = deploy_version
-            doc["acceptance_rev"] += 1
+    if art_snap is not None and not artifact_pinned:
+        registry.get_prepare("pin_artifact_digest")(adv_ctx)
+    registry.run_advance_hooks("after_fields", adv_ctx)
 
 
 def create(store, a, data, repos):
@@ -215,31 +220,27 @@ def create(store, a, data, repos):
     doc = dict(title=text(a.title), links=links, repos=repos, status="draft",
                body=text(data["body"], 120000) if "body" in data else "")
     if kind == "task":
-        require(repos, "正式任务需要至少一个仓库。")
-        if a.type == "delivery":
-            require(set(repos) <= {r["alias"] for r in store.repos if r["mode"] == "active"},
-                    "参考仓不能加入交付范围。", "READ_ONLY")
-        doc.update(status="accepted", type=a.type, env=a.env,
+        wf = registry.workflow_for(store.work)
+        task_type = a.type or wf.default_task_type
+        spec = wf.task_type(task_type)
+        doc.update(status=spec.initial_stage, type=spec.name, env=a.env,
                    acceptance_rev=1, decisions=[], cases=[],
-                   next=text(a.next, 2048) if a.next else "",
                    candidate=evidence.label(a.candidate) if a.candidate else None,
                    branch=text(a.branch) if a.branch else None, pr=a.pr)
+        ctx = dict(store=store, doc=doc, args=a, data=data, repos=repos, spec=spec, work=store.work)
+        registry.run_guards(spec.create_guards, ctx, scope="create")
         bind_task(store, doc, a.link, a.suite)
-        levels.classify(doc, a.level, a.risk)
-        if a.acceptance is None:
-            require(doc["type"] == "delivery", "回测、调查和审查任务需要明确验收条件。")
-            doc["acceptance"] = "完成目标改动，代码审查无阻塞并通过对应版本测试门禁。"
-            doc["default_acceptance"] = True
-        else:
-            doc["acceptance"] = text(a.acceptance, 2048)
-        for existing in store.find("task", field="title", value=doc["title"]):
-            require(existing["status"] in CLOSED or set(existing["repos"]) != set(repos),
-                    "存在同名活跃任务。", "CONFLICT", existing=brief(existing))
+        registry.run_prepares(spec.create_prepare, ctx)
+        doc.setdefault("level", "light")
+        doc.setdefault("risk_factors", [])
     if kind == "issue":
-        require(repos, "问题必须指定仓库。")
+        if store.work.get("repos"):
+            require(repos, "问题必须指定仓库。")
         fp = digest([sorted(repos), text(a.fingerprint or a.title).casefold()])
         doc.update(status="open", priority=a.priority, fingerprint=fp, observations=[],
                    first_seen=now(), last_seen=now())
+    if kind == "feedback":
+        doc["status"] = "open"
     if kind in ("plan", "case"):
         doc.update(versions=[], version=0)
     if kind == "case":
@@ -303,6 +304,14 @@ def _check_external_resolution(store, doc, external_fix, verify_ids):
     return dict(source="external", external_fix=fix, verifications=vids)
 
 
+def _is_resolving_task(store, task):
+    wf = registry.workflow_for(store.work)
+    tspec = wf.task_types.get(task.get("type"))
+    if tspec is None:
+        return False
+    return registry.is_resolving_task(wf, tspec)
+
+
 def check_dependents(store, doc, *, resolving=False, external_fix=None, verify_ids=()):
     tasks_by_id = {t["id"]: t for t in store.find("task", linked=doc["id"])}
     for ref in doc.get("links", []):
@@ -317,12 +326,12 @@ def check_dependents(store, doc, *, resolving=False, external_fix=None, verify_i
     pending = [t["id"] for t in tasks if t["status"] not in CLOSED]
     require(not pending, "关联任务仍未完成。", "INCOMPLETE", pending=pending)
     if resolving:
-        verified = [t for t in tasks if t["type"] == "delivery" and t["status"] == "done"
+        verified = [t for t in tasks if _is_resolving_task(store, t) and t["status"] == "done"
                     and evidence.check(store, t)["ready"]]
         if external_fix is not None or verify_ids:
             require(external_fix and verify_ids, "外部或历史修复结案必须同时提供 --external-fix 与 --verify VER-*。")
             if not verified:
-                require(not any(t["type"] == "delivery" and t["status"] != "cancelled" for t in tasks),
+                require(not any(_is_resolving_task(store, t) and t["status"] != "cancelled" for t in tasks),
                         "该问题已关联本地交付任务，请先补齐该任务的有效证据后再结案。", "INCOMPLETE")
                 return _check_external_resolution(store, doc, external_fix, verify_ids)
         require(verified,
@@ -428,14 +437,27 @@ def suite(store, a):
 def change(store, workspace, a, data):
     require(store.work["status"] == "active", "已归档的 Work 只读。", "READ_ONLY")
     kind, action = a.group, a.action
+    entity_kind = "retro" if kind == "feedback" else kind
+    if ((action in ("create", "record", "run") and kind in ("idea", "issue", "plan", "case", "task", "verify", "feedback"))
+            or (kind == "case" and action == "suite")):
+        wf_entities = registry.workflow_for(store.work).entities
+        require(entity_kind in wf_entities, f"当前 Work 的工作流未启用 {entity_kind} 记录类型。", "INVALID_STATE")
+    payload_examples = {
+        "verify": {"samples": {"CASE-xxxxxxxxxxxx@1": {"status": "pass"}}},
+        "case": {"body": "质检说明", "rules": {"runner": "checklist-v1"}},
+    }
     fields(data, ("title", "body", "rules") if kind == "case" and action == "revise" else
            ("body", "rules") if kind == "case" else
-           ("samples", "summary", "window") if kind == "verify" else ("body",))
+           ("samples", "summary", "window") if kind == "verify" else ("body",),
+           example=payload_examples.get(kind, {"body": "正文说明"}))
     if kind == "case" and action == "suite":
         kind = "suite"
+    if kind == "task" and action == "create" and getattr(a, "type", None) is None:
+        a.type = registry.workflow_for(store.work).default_task_type
     fingerprint = digest([{k: v for k, v in vars(a).items()
                            if k not in ("dry_run", "work", "json", "key", "input")}, data])
-    key = digest(text(a.key, 128)) if a.key else None
+    raw_key = getattr(a, "key", None)
+    key = digest(text(raw_key, 128)) if raw_key else None
     if key:
         duplicate = store.replay(key, fingerprint)
         if duplicate:
@@ -444,7 +466,7 @@ def change(store, workspace, a, data):
     if kind == "suite":
         doc, prev = suite(store, a)
     elif action in ("create", "record", "run"):
-        repos = list(dict.fromkeys(workspace.repo(r, store.work)["alias"] for r in getattr(a, "repo", [])))
+        repos = list(dict.fromkeys(workspace.resource(r, store.work)["alias"] for r in getattr(a, "repo", [])))
         doc = create(store, a, data, repos)
         if kind == "issue":
             matches = store.find(kind, field="fingerprint", value=doc["fingerprint"])
@@ -462,12 +484,31 @@ def change(store, workspace, a, data):
                     doc["recurrence_reason"] = text(a.reason, 2048)
             else:
                 require(a.reason is None, "只有复发的问题需要重新登记理由。")
+    elif kind == "task" and action == "signoff":
+        prev = store.get(a.id, "task")
+        expected(prev["rev"], a.rev)
+        require(prev["status"] not in CLOSED, "已结束任务不可签收。", "READ_ONLY")
+        outcome = evidence.check(store, prev)
+        expected_dig = outcome.get("review_digest")
+        require(expected_dig, "当前任务不需要人工签收，或尚缺前置门禁/验收证据，请先运行 task check 补齐缺口。",
+                "INVALID_STATE", gaps=outcome.get("gaps", []))
+        provided = text(a.digest, 128)
+        require(provided == expected_dig,
+                "签收摘要已过期或不匹配（产物、范围或证据已变更），请重新运行 task check 核对最新 review_digest 并重新取得用户批准。",
+                "CONFLICT", expected_digest=expected_dig)
+        path = safe(store.home / "config" / "reviews" / (prev["id"] + ".json"))
+        content = json.dumps({"digest": expected_dig}, ensure_ascii=False) + "\n"
+        before = read(path) if path.is_file() else None
+        if not a.dry_run and before != content:
+            publish(path, content, before)
+        return dict(id=prev["id"], rev=prev["rev"], digest=expected_dig,
+                    path=str(path.relative_to(ROOT)), signed=True)
     else:
         prev = store.get(a.id, kind)
         expected(prev["rev"], a.rev)
-        doc = deepcopy(levels.view(prev))
+        doc = deepcopy(registry.apply_view(prev, store.work))
         if kind == "task" and action == "advance":
-            a.add_repo = [workspace.repo(r, store.work)["alias"] for r in a.add_repo]
+            a.add_repo = [workspace.resource(r, store.work)["alias"] for r in a.add_repo]
         edit(store, doc, a, data)
         if doc == prev:
             return dict(brief(prev), unchanged=True)
@@ -503,27 +544,102 @@ def resolve_task(store, a):
                 return False
         return not a.pr or task.get("pr") == a.pr
 
-    tasks = [t for t in store.find("task", linked=issue, query=a.query, repo=a.repo)
+    qtext = text(a.query) if a.query is not None else None
+    tasks = [t for t in store.find("task", linked=issue, query=qtext, repo=a.repo)
              if t["status"] not in CLOSED and matches(t)]
     require(len(tasks) == 1, "无法唯一确定任务。", "AMBIGUOUS" if tasks else "NOT_FOUND",
             candidates=[brief(t) for t in tasks[:20]])
     return tasks[0]
 
 
+BODY_PREVIEW_LIMIT = 500
+
+
 def context(store, task):
     outcome = evidence.check(store, task)
+    work_name = store.work["name"]
     related = []
+    plan_ids = []
     for ref in task["links"]:
         try:
-            obj = store.get(ref.split("@")[0])
-            entry = dict(brief(obj), ref=ref)
-            if obj["kind"] == "case" and "@" in ref:
-                entry["rules"] = evidence.pinned(store, ref, "case")["rules"]
+            uid = ref.split("@")[0]
+            obj = store.get(uid)
+            if "@" in ref and obj["kind"] in ("case", "suite"):
+                snap = evidence.pinned(store, ref, obj["kind"])
+                entry = dict(
+                    id=obj["id"],
+                    kind=obj["kind"],
+                    ref=ref,
+                    title=snap.get("title", obj["title"]),
+                    version=snap["version"],
+                    status="published",
+                    current_status=obj["status"],
+                    current_rev=obj["rev"],
+                    current_version=obj.get("version"),
+                    repos=obj.get("repos", []),
+                    published=snap.get("published"),
+                    read_hint=f"./wf --work {work_name} {obj['kind']} show {obj['id']} --version {snap['version']}",
+                )
+                if obj["kind"] == "case":
+                    entry["rules"] = snap["rules"]
+                else:
+                    entry["cases"] = snap["cases"]
+            else:
+                ver_suffix = (
+                    f" --version {obj['version']}"
+                    if (obj["kind"] == "plan" and obj.get("status") in ("confirmed", "archived")
+                        and type(obj.get("version")) is int and obj["version"] > 0)
+                    else ""
+                )
+                entry = dict(
+                    brief(obj),
+                    ref=ref,
+                    read_hint=f"./wf --work {work_name} {obj['kind']} show {obj['id']}{ver_suffix}",
+                )
+                if obj["kind"] == "plan":
+                    plan_ids.append(obj["id"])
+                    heads = markdown_headings(obj.get("body", ""))
+                    if heads:
+                        entry["headings"] = heads
+                elif obj.get("conclusion"):
+                    entry["conclusion"] = obj["conclusion"][:160]
             related.append(entry)
         except Error as exc:
             related.append(dict(ref=ref, error=exc.code))
+    siblings = []
+    seen_sibs = {task["id"]}
+    for pid in plan_ids:
+        for sib in store.find("task", linked=pid):
+            if sib["id"] in seen_sibs or sib["status"] == "cancelled":
+                continue
+            seen_sibs.add(sib["id"])
+            item = dict(
+                id=sib["id"],
+                title=sib["title"],
+                status=sib["status"],
+                plan=pid,
+                read_hint=f"./wf --work {work_name} task show {sib['id']}",
+            )
+            if sib.get("conclusion"):
+                item["conclusion"] = sib["conclusion"][:240]
+            if sib.get("decisions"):
+                item["decisions"] = [d[:160] for d in sib["decisions"][-2:]]
+            siblings.append((sib["status"] == "done" and bool(sib.get("conclusion")), sib.get("updated") or "", item))
+    siblings.sort(key=lambda x: x[1], reverse=True)
+    siblings.sort(key=lambda x: x[0], reverse=True)
     results = evidence.effective_runs(store.find("verify", linked=task["id"]))[:5]
-    summary = {k: v for k, v in without_private(task).items() if k != "body"}
-    return dict(task=summary, related=related, verifications=[brief(v) for v in results],
-                check=outcome, next=task.get("next"), actions=[] if task["status"] in CLOSED else
-                ["complete"] if outcome["ready"] else ["check", "advance"])
+    summary = {k: v for k, v in without_private(task).items() if k not in ("body", "schema", "next")}
+    out = dict(task=summary, related=related, verifications=[brief(v) for v in results], check=outcome)
+    if siblings:
+        out["siblings"] = [x[2] for x in siblings[:5]]
+    raw_body = (task.get("body") or "").strip()
+    if raw_body:
+        if len(raw_body) <= BODY_PREVIEW_LIMIT:
+            out["body"] = raw_body
+            out["body_truncated"] = False
+        else:
+            out["body_preview"] = raw_body[:BODY_PREVIEW_LIMIT]
+            out["body_truncated"] = True
+            out["body_length"] = len(raw_body)
+            out["body_read_hint"] = f"./wf --work {work_name} task show {task['id']}"
+    return out

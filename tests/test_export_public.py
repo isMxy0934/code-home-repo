@@ -26,6 +26,13 @@ class ExportPublicTests(unittest.TestCase):
         (self.src / "scripts/__pycache__").mkdir(parents=True)
         (self.src / "scripts/demo.py").write_text("print('clean')\n", encoding="utf-8")
         (self.src / "scripts/__pycache__/demo.cpython-314.pyc").write_bytes(b"\x00SECRET_IN_PYC")
+        (self.src / "docs").mkdir(parents=True)
+        (self.src / "docs/workflow.md").write_text("# Workflow\n", encoding="utf-8")
+        (self.src / "docs/architecture-v6.md").write_text("# Draft TOP_SECRET\n", encoding="utf-8")
+        (self.src / "packs/coding").mkdir(parents=True)
+        (self.src / "packs/coding/workflow.json").write_text('{"schema":1,"pack":"coding"}\n', encoding="utf-8")
+        (self.src / "packs/media").mkdir(parents=True)
+        (self.src / "packs/media/workflow.json").write_text('{"schema":1,"pack":"media"}\n', encoding="utf-8")
         (self.src / "work/acme/config").mkdir(parents=True)
         (self.src / "work/acme/config/repos.json").write_text('{"secret":"TOP_SECRET"}\n', encoding="utf-8")
         (self.src / ".local/retro").mkdir(parents=True)
@@ -47,11 +54,18 @@ class ExportPublicTests(unittest.TestCase):
         self.assertTrue(res["ok"])
         self.assertTrue((self.dst / "README.md").is_file())
         self.assertTrue((self.dst / "scripts/demo.py").is_file())
+        self.assertTrue((self.dst / "docs/workflow.md").is_file())
+        self.assertTrue((self.dst / "packs/coding/workflow.json").is_file())
+        self.assertTrue((self.dst / "packs/media/workflow.json").is_file(), "多领域公开仓应同时导出 packs/media")
+        self.assertFalse((self.dst / "docs/architecture-v6.md").exists(), "草案 architecture-v6.md 不得导出到公开仓")
         self.assertTrue((self.dst / "work/.gitkeep").is_file())
         self.assertFalse((self.dst / "work/acme").exists())
         self.assertFalse((self.dst / ".local").exists())
         self.assertFalse((self.dst / "scripts/__pycache__").exists())
         self.assertIn("/work/*", (self.dst / ".gitignore").read_text(encoding="utf-8"))
+
+        # 若目标公开仓遗留了旧版 architecture-v6.md，重新导出时必须自动清理
+        (self.dst / "docs/architecture-v6.md").write_text("stale\n", encoding="utf-8")
 
         # 目标公开仓独有文件（LICENSE / .github / 自定义 .gitignore）再次同步不得被覆盖
         (self.dst / "LICENSE").write_text("MIT Custom\n", encoding="utf-8")
@@ -62,6 +76,8 @@ class ExportPublicTests(unittest.TestCase):
 
         res2 = self.run_export("--deny-file", str(self.deny))
         self.assertTrue(res2["ok"])
+        self.assertTrue((self.dst / "packs/media/workflow.json").is_file())
+        self.assertFalse((self.dst / "docs/architecture-v6.md").exists())
         self.assertEqual((self.dst / "README.md").read_text(encoding="utf-8"), "# Updated README\n")
         self.assertEqual((self.dst / "LICENSE").read_text(encoding="utf-8"), "MIT Custom\n")
         self.assertEqual((self.dst / ".github/workflows/pages.yml").read_text(encoding="utf-8"), "name: Pages\n")

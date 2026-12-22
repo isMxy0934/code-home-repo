@@ -149,7 +149,13 @@ class Retro(unittest.TestCase):
         self.assertEqual(m["gate_runs"]["passed"], 1)
         self.assertEqual(m["gate_runs"]["pass_rate"], 0.5)
         self.assertEqual(m["gate_runs"]["avg_duration_s"], 15.0)
-        self.assertEqual(m["completed_tasks"], {"total": 1, "avg_rev": 4.0, "by_level": {"light": {"count": 1, "avg_rev": 4.0}}})
+        self.assertEqual(m["completed_tasks"], {
+            "total": 1,
+            "avg_rev": 4.0,
+            "by_level": {"light": {"count": 1, "avg_rev": 4.0}},
+            "by_pack": {"unknown": {"count": 1, "avg_rev": 4.0}},
+            "by_type": {"delivery": {"count": 1, "avg_rev": 4.0}},
+        })
 
         all_stats = json.loads(self.call("stats", "--days", "30"))
         self.assertEqual(all_stats["total_events"], 6)

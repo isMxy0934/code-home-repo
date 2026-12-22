@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 
+from . import packs
 from .core import ROOT, Error, now, publish, require, safe, slug
 
 IDENTIFIER = re.compile(r"[\w][\w.-]*")
@@ -67,6 +68,7 @@ def _parse_repo_spec(raw, mode, warnings):
     else:
         alias = alias.strip()
         require(bool(IDENTIFIER.fullmatch(alias)), f"无效的仓库别名：{alias}。")
+    require(bool(path_str.strip()), "仓库路径不能为空。")
     path = Path(path_str.strip()).expanduser().resolve()
     require(path.is_dir(), f"目标仓库路径不存在或不是目录：{path}。", "NOT_FOUND")
     name = path.name
@@ -104,10 +106,34 @@ def _parse_repo_spec(raw, mode, warnings):
     }
 
 
+def _parse_dir_spec(raw, mode):
+    require(isinstance(raw, str) and raw.strip() and "\0" not in raw, "目录资源路径参数无效。")
+    alias, sep, path_str = raw.partition("=")
+    if not sep:
+        alias, path_str = None, raw
+    else:
+        alias = alias.strip()
+        require(bool(IDENTIFIER.fullmatch(alias)), f"无效的资源别名：{alias}。")
+    require(bool(path_str.strip()), "目录资源路径不能为空。")
+    path = Path(path_str.strip()).expanduser().resolve()
+    require(path.is_dir(), f"目标目录资源不存在或不是目录：{path}。", "NOT_FOUND")
+    name = path.name
+    require(bool(IDENTIFIER.fullmatch(name)), f"目录名不是合法的资源标识：{name}。")
+    alias = alias or re.sub(r"[^a-zA-Z0-9._-]+", "-", name).lower()
+    require(bool(IDENTIFIER.fullmatch(alias)), f"无法从目录名生成合法别名：{name}。")
+    return {
+        "alias": alias,
+        "name": name,
+        "kind": "dir",
+        "mode": mode,
+        "path": str(path),
+    }
+
+
 def _assert_clean_target(ws, name):
     require(name not in ws.works and name not in ws.broken, f"Work {name} 已存在。", "CONFLICT")
     work_dir = ROOT / "work" / name
-    for rel in ("config/work.json", "config/repos.json"):
+    for rel in ("config/work.json", "config/repos.json", "config/resources.json", "config/workflow.json"):
         require(not safe(work_dir / rel).exists(), f"目标配置 work/{name}/{rel} 已存在。", "CONFLICT")
     if work_dir.exists() or work_dir.is_symlink():
         safe(work_dir)
@@ -115,32 +141,6 @@ def _assert_clean_target(ws, name):
         if existing:
             raise Error("CONFLICT", f"目标目录已存在历史工作记录（work/{name}/{existing}），请先核对。")
     return work_dir
-
-
-def _default_rules_md(name, repos):
-    lines = [
-        f"# {name} 项目专属规则",
-        "",
-        "> 本文件由 `./wf init` 生成，记录该 Work 的代码风格、改动边界与工具路由；Agent 通过 `./wf work show` 或 `./wf task context` 自动读取。",
-        "",
-        "## 仓库与改动边界",
-    ]
-    for r in repos:
-        role = "主力开发仓" if r["mode"] == "active" else "只读参考仓"
-        lines.append(f"- `{r['name']}`（别名 `{r['alias']}`，{role}，{r['stack']}）：补充该仓的接口兼容性、测试与改动红线。")
-    lines.extend([
-        "",
-        "## 工具选择（按需替换为本项目实际工具）",
-        "",
-        "| 使用场景 | 首选工具 | 备用方式与约束 |",
-        "| --- | --- | --- |",
-        "| 日志查询与巡检 | （如 Datadog / Grafana / CloudWatch） | 只读查询，限定服务、环境与时间窗 |",
-        "| 数据库查数 | （如 DBX MCP / 只读数据库客户端） | 仅允许单条 SELECT 与普通 EXPLAIN，大表带 LIMIT |",
-        "| CI/CD 构建与部署 | （如 GitHub Actions / CircleCI / GitLab CI） | 优先官方 CLI 查状态，失败时再查日志 |",
-        "| 本地 / 远端 Web 验收 | （如内置浏览器 / Playwright / 授权浏览器） | 缺工具时明确报告阻塞，禁止自行安装或越权 |",
-        "",
-    ])
-    return "\n".join(lines)
 
 
 def _default_env_readme(name):
@@ -227,8 +227,23 @@ def init_work(ws, args, warnings):
     require(not args.work or args.work == name, "两个 Work 参数不一致。")
     work_dir = _assert_clean_target(ws, name)
 
+    pack = getattr(args, "pack", None) or "coding"
+    wf_spec = packs.pack_workflow(pack, root=ROOT)
+    default_spec = wf_spec.task_type(wf_spec.default_task_type)
+    no_repo = bool(getattr(args, "no_repo", False))
+
     specs = [(raw, "active") for raw in (args.repo_path or [])] + [(raw, "reference") for raw in (args.ref_path or [])]
-    repos = []
+    dir_specs = [(raw, "active") for raw in (getattr(args, "dir_path", None) or [])] + [
+        (raw, "reference") for raw in (getattr(args, "ref_dir_path", None) or [])
+    ]
+    if no_repo:
+        require(not specs, "--no-repo 不能与 --repo-path 或 --ref-path 同时使用。")
+    if dir_specs and not specs and not no_repo and default_spec.requires_resource:
+        raise Error(
+            "INVALID_INPUT",
+            f"当前 Pack ({pack}) 的默认任务需要代码仓库；请同时指定 --repo-path，或显式使用 --no-repo / --pack <无仓Pack>。",
+        )
+    repos, dirs = [], []
     seen_keys, seen_paths = set(), set()
     for raw, mode in specs:
         entry = _parse_repo_spec(raw, mode, warnings)
@@ -239,13 +254,25 @@ def init_work(ws, args, warnings):
         seen_keys.update((entry["alias"], entry["name"]))
         seen_paths.add(entry["path"])
         repos.append(entry)
+    for raw, mode in dir_specs:
+        entry = _parse_dir_spec(raw, mode)
+        conflict = seen_keys & {entry["alias"], entry["name"]}
+        if conflict:
+            raise Error("INVALID_INPUT", f"资源名或别名重复：{sorted(conflict)[0]}。")
+        require(entry["path"] not in seen_paths, f"资源路径重复：{entry['path']}。")
+        seen_keys.update((entry["alias"], entry["name"]))
+        seen_paths.add(entry["path"])
+        dirs.append(entry)
 
-    if repos:
-        parents = [Path(r["path"]).parent for r in repos]
+    all_entries = [*repos, *dirs]
+    if all_entries:
+        parents = [Path(r["path"]).parent for r in all_entries]
         try:
             base_dir = Path(os.path.commonpath([str(p) for p in parents]))
         except ValueError:
             base_dir = parents[0]
+    elif no_repo or not default_spec.requires_resource:
+        base_dir = ROOT / "work" / name
     else:
         base_dir = ROOT / "work" / name / "repos"
         repos = [{
@@ -260,19 +287,6 @@ def init_work(ws, args, warnings):
         }]
         warnings.append("未传入 --repo-path，已创建占位参考仓 app；接入真实仓库请编辑 config/repos.json 或使用 --repo-path 重新初始化新 Work。")
 
-    if args.worktree_dir:
-        wt_path = Path(args.worktree_dir).expanduser()
-        require(wt_path.is_absolute(), "--worktree-dir 必须是绝对路径。")
-        worktree_base = wt_path
-    else:
-        worktree_base = base_dir / ".worktrees"
-
-    manifest = {
-        "baseDir": str(base_dir),
-        "worktreeBaseDir": str(worktree_base),
-        "branchPolicy": {"style": "kebab-case", "disallowedPrefixes": [], "quickDeployPrefix": "dev/"},
-        "repos": repos,
-    }
     work = {
         "schema": 1,
         "name": name,
@@ -281,33 +295,88 @@ def init_work(ws, args, warnings):
         "status": "active",
         "created": now(),
     }
-    files = {
-        f"work/{name}/config/repos.json": json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
-        f"work/{name}/config/work.json": json.dumps(work, ensure_ascii=False, indent=2) + "\n",
-        f"work/{name}/config/rules.md": _default_rules_md(name, repos),
-        f"work/{name}/env/README.md": _default_env_readme(name),
-    }
+    if dirs:
+        work["resources"] = [d["alias"] for d in dirs]
+    if pack != "coding":
+        work["pack"] = pack
+    rules_body = packs.rules_template(pack, name, [*repos, *dirs], root=ROOT)
+
+    if repos:
+        if args.worktree_dir:
+            wt_path = Path(args.worktree_dir).expanduser()
+            require(wt_path.is_absolute(), "--worktree-dir 必须是绝对路径。")
+            worktree_base = wt_path
+        else:
+            worktree_base = base_dir / ".worktrees"
+        manifest = {
+            "baseDir": str(base_dir),
+            "worktreeBaseDir": str(worktree_base),
+            "branchPolicy": {"style": "kebab-case", "disallowedPrefixes": [], "quickDeployPrefix": "dev/"},
+        }
+        if dirs:
+            manifest["resources"] = [dict(r, kind="git") for r in repos] + dirs
+            manifest_rel = f"work/{name}/config/resources.json"
+        else:
+            manifest["repos"] = repos
+            manifest_rel = f"work/{name}/config/repos.json"
+        files = {
+            manifest_rel: json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+            f"work/{name}/config/work.json": json.dumps(work, ensure_ascii=False, indent=2) + "\n",
+            f"work/{name}/config/rules.md": rules_body,
+            f"work/{name}/env/README.md": _default_env_readme(name),
+        }
+        note = (
+            f"已初始化工作空间（Work）'{name}'（pack={pack}），当前管理 {len(repos)} 个仓库"
+            + (f"与 {len(dirs)} 个目录资源。" if dirs else "。") +
+            "一个 Work 对应一个独立空间（如某公司、产品域或个人副业），同一空间下的多个协同仓库（前后端/移动端等）"
+            "可继续写入 config/repos.json 或 config/resources.json 并用 ./wf repo register / ./wf resource register 加入；不同业务域请另建独立 Work 隔离。"
+            "未配置 testPhases 时日常任务、独立 worktree 与代码审查均可正常使用；需要启用确定性推送门禁（./wf gate run）时再按需补充 local/test.sh 与 testPhases。"
+        )
+    else:
+        if args.worktree_dir:
+            wt_path = Path(args.worktree_dir).expanduser()
+            require(wt_path.is_absolute(), "--worktree-dir 必须是绝对路径。")
+        manifest = {
+            "baseDir": str(base_dir),
+            "resources": dirs,
+        }
+        files = {
+            f"work/{name}/config/resources.json": json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+            f"work/{name}/config/work.json": json.dumps(work, ensure_ascii=False, indent=2) + "\n",
+            f"work/{name}/config/rules.md": rules_body,
+        }
+        note = (
+            f"已初始化无代码仓工作空间（Work）'{name}'（pack={pack}）"
+            + (f"，已挂载 {len(dirs)} 个目录资源。" if dirs else "。") +
+            "如需继续挂载本地素材或输出目录，可在 config/resources.json 中登记 kind='dir' 资源并用 ./wf resource register 加入；"
+            "如需按本工作空间局部扩展阶段或门禁，可新增 config/workflow.json（未声明项自动继承自基础 Pack）。"
+        )
     if not args.dry_run:
         _atomic_publish_work(work_dir, files)
 
+    first_task_cmd = (
+        f"./wf --work {name} task create --repo {repos[0]['alias']} --title '首个任务'"
+        if repos else
+        (f"./wf --work {name} doctor --strict" if default_spec.requires_resource
+         else f"./wf --work {name} task create --title '首个任务'")
+    )
     next_steps = [
         f"./wf --work {name} work show",
-        f"./wf --work {name} doctor --local" if specs else f"./wf --work {name} doctor --strict",
-        f"./wf --work {name} task create --repo {repos[0]['alias']} --title '首个任务'",
+        f"./wf --work {name} doctor --local" if (specs or dir_specs) else f"./wf --work {name} doctor --strict",
+        first_task_cmd,
     ]
-    return {
+    out = {
         "work": name,
+        "pack": pack,
         "work_dir": f"work/{name}",
-        "note": (
-            f"已初始化工作空间（Work）'{name}'，当前管理 {len(repos)} 个仓库。"
-            "一个 Work 对应一个独立空间（如某公司、产品域或个人副业），同一空间下的多个协同仓库（前后端/移动端等）"
-            "可继续写入 config/repos.json 并用 ./wf repo register 加入；不同业务域请另建独立 Work 隔离。"
-            "未配置 testPhases 时日常任务、独立 worktree 与代码审查均可正常使用；需要启用确定性推送门禁（./wf gate run）时再按需补充 local/test.sh 与 testPhases。"
-        ),
+        "note": note,
         "repos": [{"alias": r["alias"], "name": r["name"], "mode": r["mode"], "stack": r["stack"]} for r in repos],
         "files": sorted(files),
         "next_steps": next_steps,
     }
+    if dirs:
+        out["resources"] = [{"alias": d["alias"], "name": d["name"], "kind": d["kind"], "mode": d["mode"]} for d in dirs]
+    return out
 
 
 def _demo_files(target_root, work_name):
@@ -317,7 +386,7 @@ def _demo_files(target_root, work_name):
         repos_obj = _replace_root(json.loads((tpl_root / "config/repos.json").read_text(encoding="utf-8")), root_str)
         repos_raw = json.dumps(repos_obj, ensure_ascii=False, indent=2) + "\n"
         work_obj = json.loads((tpl_root / "config/work.json").read_text(encoding="utf-8"))
-        rules_raw = (tpl_root / "config/rules.md").read_text(encoding="utf-8") if (tpl_root / "config/rules.md").is_file() else _default_rules_md(work_name, [])
+        rules_raw = (tpl_root / "config/rules.md").read_text(encoding="utf-8") if (tpl_root / "config/rules.md").is_file() else packs.rules_template("coding", work_name, [], root=ROOT)
         replay_raw = (tpl_root / "config/replays/synthetic-scope.json").read_text(encoding="utf-8") if (tpl_root / "config/replays/synthetic-scope.json").is_file() else json.dumps(DEFAULT_REPLAY, indent=2) + "\n"
         env_raw = (tpl_root / "env/README.md").read_text(encoding="utf-8") if (tpl_root / "env/README.md").is_file() else _default_env_readme(work_name)
     else:
@@ -335,7 +404,7 @@ def _demo_files(target_root, work_name):
         repos_raw = json.dumps(repos_obj, ensure_ascii=False, indent=2) + "\n"
         work_obj = {"schema": 1, "name": work_name, "rev": 1, "repos": ["backend", "admin"], "status": "active",
                     "env": {"cross-repo": {"members": ["backend", "admin"]}}}
-        rules_raw = _default_rules_md(work_name, repos_obj["repos"])
+        rules_raw = packs.rules_template("coding", work_name, repos_obj["repos"], root=ROOT)
         replay_raw = json.dumps(DEFAULT_REPLAY, ensure_ascii=False, indent=2) + "\n"
         env_raw = _default_env_readme(work_name)
     work_obj["name"] = work_name
@@ -373,6 +442,8 @@ def run_demo_sandbox():
         sandbox = Path(tmp).resolve()
         shutil.copy2(ROOT / "wf", sandbox / "wf")
         shutil.copytree(ROOT / "scripts/workflow", sandbox / "scripts/workflow", ignore=shutil.ignore_patterns("__pycache__"))
+        if (ROOT / "packs").is_dir():
+            shutil.copytree(ROOT / "packs", sandbox / "packs", ignore=shutil.ignore_patterns("__pycache__"))
         if (ROOT / "scripts/workflow.json").is_file():
             shutil.copy2(ROOT / "scripts/workflow.json", sandbox / "scripts/workflow.json")
         for rel, body in _demo_files(sandbox, "demo").items():
@@ -414,9 +485,8 @@ def run_demo_sandbox():
             "task", "create", "--repo", "backend", "--type", "replay", "--title", "Scope 离线回测演示",
             "--candidate", "first", "--link", f"{case_id}@1", "--acceptance", "超时率严格低于 2%",
         ])["result"]["id"]
-        invoke(["task", "advance", task_id, "--stage", "verifying", "--rev", "1"])
         steps.append(dict(step="task_create", command=f"./wf task create --repo backend --type replay --candidate first --link {case_id}@1",
-                          summary=f"建立回测任务 {task_id} 并推进至 verifying 阶段"))
+                          summary=f"建立回测任务 {task_id}（状态 active，可直接进入验证）"))
 
         first_ver = invoke([
             "verify", "run", "--task", task_id, "--baseline", "base", "--dataset", "synthetic-scope",
@@ -425,7 +495,7 @@ def run_demo_sandbox():
         steps.append(dict(step="verify_first_blocked", command="./wf verify run --dataset synthetic-scope --suite scope-demo@1",
                           summary=f"候选 first（20/1000 = 2.0%）踩严格上界被门禁拦住（status={first_ver['status']}，{first_ver['id']}）"))
 
-        invoke(["task", "advance", task_id, "--candidate", "second", "--rev", "2"])
+        invoke(["task", "advance", task_id, "--candidate", "second", "--rev", "1"])
         second_ver = invoke([
             "verify", "run", "--task", task_id, "--baseline", "base", "--dataset", "synthetic-scope",
             "--config", "synthetic-v1", "--suite", "scope-demo@1",
@@ -437,8 +507,8 @@ def run_demo_sandbox():
                           summary=f"切换候选 second（5/1000 = 0.5%）验收通过（status={second_ver['status']}，较 first 变化 {delta}）"))
 
         chk = invoke(["task", "check", task_id])["result"]
-        done = invoke(["task", "complete", task_id, "--rev", "3"])["result"]
-        steps.append(dict(step="task_complete", command=f"./wf task complete {task_id} --rev 3",
+        done = invoke(["task", "complete", task_id, "--rev", "2"])["result"]
+        steps.append(dict(step="task_complete", command=f"./wf task complete {task_id} --rev 2",
                           summary=f"task check ready={chk['ready']}，任务 {task_id} 闭环完成（status={done['status']}）"))
 
         return {

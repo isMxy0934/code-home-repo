@@ -17,7 +17,8 @@ from workflow.workspace import Workspace
 V1 = {
     "work": "list resolve show rules create archive restore",
     "repo": "list resolve register",
-    "task": "list show create resolve context link advance check complete cancel",
+    "resource": "list resolve register",
+    "task": "list show create resolve context link advance check signoff complete deliver cancel",
     "issue": "list show history record observe decide",
     "plan": "list show create revise confirm archive",
     "case": "list show create validate revise publish suite recommend retire",
@@ -32,26 +33,30 @@ V1 = {
     "feedback": "list show record archive",
 }
 FLAGS = {
-    "init": "repo-path ref-path worktree-dir dry-run",
+    "init": "pack no-repo repo-path ref-path dir-path ref-dir-path worktree-dir dry-run",
     "demo": "setup dry-run",
+    "resource list": "kind",
     "dashboard": "stale-days",
+    "context": "task view resource topic limit tree",
     "retro stats": "days all",
-    "task create": "repo title link suite type env candidate acceptance branch next pr level risk",
-    "gate run": "task review clean",
+    "task create": "repo title link suite type env candidate acceptance branch pr level risk",
+    "gate run": "task review reviewer review-of clean",
     "gate check": "task",
     "gate push": "task",
     "worktree add": "task",
     "env test": "task clean",
-    "task complete": "review",
+    "task complete": "review reviewer review-of pr conclusion",
+    "task deliver": "pr conclusion note",
+    "task signoff": "digest",
     "task context": "branch repo query issue task pr commit",
     "task resolve": "branch repo query issue task pr commit",
-    "task advance": "stage env suite add-repo candidate decision acceptance conclusion branch blocker next case pr level risk reason review tree deployed-at deploy-version deploy-source deploy-note",
+    "task advance": "stage env suite add-repo candidate decision acceptance conclusion branch blocker case pr level risk reason review reviewer review-of resolve-review tree deployed-at deploy-version deploy-source deploy-note artifact",
     "task link": "link suite",
     "issue record": "repo title fingerprint priority link reason",
-    "issue show": "recent",
+    "issue show": "recent all",
     "issue update": "priority reason",
     "issue decide": "status reason external-fix verify",
-    "plan show": "section version",
+    "plan show": "section version outline view",
     "plan revise": "section input",
     "case show": "version",
     "case suite": "case rev",
@@ -96,29 +101,33 @@ class PublicAPI(unittest.TestCase):
     def test_v1_command_names_and_options(self):
         self.assertTrue({"--json", "--work"}.issubset(self.cli._option_string_actions))
         expected = {f"{group} {verb}" for group, verbs in V1.items() for verb in verbs.split()}
-        for name in sorted(expected | {"dashboard", "doctor", "search", "status", "init", "demo"}):
+        for name in sorted(expected | {"dashboard", "context", "doctor", "search", "status", "init", "demo"}):
             with self.subTest(command=name):
                 cmd = self.commands[name]
                 flags = set(FLAGS.get(name, "").split())
-                if name.endswith(" list") and name.split()[0] not in ("repo", "work", "env", "worktree"):
+                if name.endswith(" list") and name.split()[0] not in ("repo", "resource", "work", "env", "worktree"):
                     flags.update("limit offset repo query status".split())
                 if cmd.get_default("write"):
-                    flags.update(("dry-run", "key"))
+                    flags.add("dry-run")
+                    if name != "task signoff":
+                        flags.add("key")
                 for flag in flags:
                     self.assertIn("--" + flag, cmd._option_string_actions)
                 self.assertFalse(cmd.allow_abbrev)
-        for cmd in ("task advance", "task link", "task complete", "task cancel", "issue decide",
+        self.assertNotIn("--key", self.commands["task signoff"]._option_string_actions)
+        for cmd in ("task advance", "task link", "task signoff", "task complete", "task deliver", "task cancel", "issue decide",
                     "issue observe", "plan revise", "plan archive", "plan confirm", "case publish",
-                    "case revise", "case retire", "repo register", "work archive", "work restore"):
+                    "case revise", "case retire", "repo register", "resource register", "work archive", "work restore"):
             self.assertTrue(self.commands[cmd]._option_string_actions["--rev"].required, cmd)
 
     def test_agent_instructions_only_reference_live_commands(self):
         files = [ROOT / "AGENTS.md", ROOT / "README.md", ROOT / "docs/workflow.md",
                  ROOT / ".agents/rules/core-workflow.md",
                  *sorted((ROOT / ".agents/skills").glob("*/SKILL.md")),
+                 *sorted((ROOT / "packs").glob("*/skills/*/SKILL.md")),
                  *sorted((ROOT / "work").glob("*/env/*/verification/*/SKILL.md"))]
         top_flags = set(self.cli._option_string_actions) | {"--help"}
-        single_cmds = {"dashboard", "doctor", "search", "status", "init", "demo"}
+        single_cmds = {"dashboard", "context", "doctor", "search", "status", "init", "demo"}
         for file in files:
             with self.subTest(file=file):
                 content = file.read_text()

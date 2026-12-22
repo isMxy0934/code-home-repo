@@ -6,13 +6,14 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
-from test_safeguards import Sandbox, write  # noqa: E402
+from test_safeguards import Sandbox, strip_pack_skills, write  # noqa: E402
 
 
 class DoctorPhase1Tests(Sandbox):
     def setUp(self):
         super().setUp()
         (self.scripts / "workflow.json").unlink(missing_ok=True)
+        strip_pack_skills(self.home)
         write(self.home / "AGENTS.md", "# Home Repo\n通过 `./wf repo list` 查询仓库。\n")
         write(self.home / "README.md", "见 [入口](AGENTS.md) 和 `wf-demo`")
         write(self.home / ".agents/skills/wf-demo/SKILL.md",

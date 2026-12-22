@@ -16,12 +16,20 @@ WHITELIST = (
     ".agents",
     "docs",
     "examples",
+    "packs",
     "scripts",
     "site",
     "tests",
 )
+EXCLUDED_PATHS = (
+    Path("docs/architecture-v6.md"),
+)
 IGNORED_NAMES = {"__pycache__", ".DS_Store"}
 IGNORED_SUFFIXES = {".pyc", ".pyo"}
+
+
+def _is_excluded(rel: Path) -> bool:
+    return any(rel == ex or rel.is_relative_to(ex) for ex in EXCLUDED_PATHS)
 PUBLIC_WORK_IGNORE = (
     "\n# 私人与业务 Work 数据（公开框架仓永不追踪，各自挂载私有仓或本地维护）\n"
     "/work/*\n"
@@ -55,27 +63,44 @@ def load_deny_rules(deny_files, inline_rules):
 def iter_whitelisted_files(src_root):
     files = []
     for entry_name in WHITELIST:
-        src = src_root / entry_name
+        rel_entry = Path(entry_name)
+        cur = src_root
+        for part in rel_entry.parts:
+            cur = cur / part
+            if cur.is_symlink():
+                raise ValueError(f"白名单条目不得为软链接：{cur.relative_to(src_root)}")
+        src = src_root / rel_entry
         if not src.exists():
             continue
-        if src.is_symlink():
-            raise ValueError(f"白名单条目不得为软链接：{entry_name}")
+        if _is_excluded(rel_entry):
+            continue
         if src.is_file():
-            files.append((Path(entry_name), src))
+            files.append((rel_entry, src))
             continue
         for cur_dir, dirnames, filenames in os.walk(src, followlinks=False):
             cur_path = Path(cur_dir)
-            dirnames[:] = sorted(d for d in dirnames if d not in IGNORED_NAMES)
-            for d in dirnames:
-                if (cur_path / d).is_symlink():
-                    raise ValueError(f"白名单目录内禁止软链接：{(cur_path / d).relative_to(src_root)}")
+            kept_dirs = []
+            for d in sorted(dirnames):
+                if d in IGNORED_NAMES:
+                    continue
+                dpath = cur_path / d
+                rel_d = dpath.relative_to(src_root)
+                if _is_excluded(rel_d):
+                    continue
+                if dpath.is_symlink():
+                    raise ValueError(f"白名单目录内禁止软链接：{rel_d}")
+                kept_dirs.append(d)
+            dirnames[:] = kept_dirs
             for fname in sorted(filenames):
                 if fname in IGNORED_NAMES or Path(fname).suffix in IGNORED_SUFFIXES:
                     continue
                 fpath = cur_path / fname
+                rel_f = fpath.relative_to(src_root)
+                if _is_excluded(rel_f):
+                    continue
                 if fpath.is_symlink():
-                    raise ValueError(f"白名单目录内禁止软链接：{fpath.relative_to(src_root)}")
-                files.append((fpath.relative_to(src_root), fpath))
+                    raise ValueError(f"白名单目录内禁止软链接：{rel_f}")
+                files.append((rel_f, fpath))
     return files
 
 
@@ -145,7 +170,6 @@ def export_repo(src_root, dst_root, *, deny_files=(), deny_rules=(), dry_run=Fal
         return 0, {"ok": True, "dry_run": True, "files": len(file_pairs), "rules_checked": len(rules)}
 
     dst_root.mkdir(parents=True, exist_ok=True)
-    ignore = shutil.ignore_patterns(*IGNORED_NAMES, *(f"*{s}" for s in IGNORED_SUFFIXES))
     for entry_name in WHITELIST:
         src = src_root / entry_name
         dst = dst_root / entry_name
@@ -154,9 +178,18 @@ def export_repo(src_root, dst_root, *, deny_files=(), deny_rules=(), dry_run=Fal
         if src.is_dir():
             if dst.exists():
                 shutil.rmtree(dst)
-            shutil.copytree(src, dst, ignore=ignore)
         else:
-            shutil.copy2(src, dst)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+    for ex in EXCLUDED_PATHS:
+        stale = dst_root / ex
+        if stale.is_dir() and not stale.is_symlink():
+            shutil.rmtree(stale)
+        elif stale.exists() or stale.is_symlink():
+            stale.unlink()
+    for rel, fpath in file_pairs:
+        dst = dst_root / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(fpath, dst)
 
     if not gi_dst.exists() and (src_root / ".gitignore").is_file():
         base_gi = (src_root / ".gitignore").read_text(encoding="utf-8").rstrip()
