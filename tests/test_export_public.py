@@ -111,6 +111,35 @@ class ExportPublicTests(unittest.TestCase):
         self.assertEqual(blocked["error"], "PRIVATE_TRACKED_IN_TARGET")
         self.assertIn("work/leak.md", blocked["files"])
 
+    def test_builtin_deny_fallback_default_deny_file_and_git_fail_closed(self):
+        # 1. 不传 --deny-file 时，内置本机路径与凭据规则仍必须阻断
+        leaks = (
+            "/" + "Users" + "/alice/project/secret",
+            "-----BEGIN " + "PRIVATE KEY-----\nabc\n",
+            "ghp_" + "A" * 24,
+        )
+        for sample in leaks:
+            (self.src / "README.md").write_text(f"Leak: {sample}\n", encoding="utf-8")
+            blocked = self.run_export(code=2)
+            self.assertEqual(blocked["error"], "DENY_MATCH")
+            self.assertFalse(self.dst.exists())
+
+        # 2. 不传 --deny-file 时，若源仓库存在 .local/export-deny.txt 须自动加载
+        (self.src / ".local/export-deny.txt").write_text("CORP_INTERNAL_CODE\n", encoding="utf-8")
+        (self.src / "README.md").write_text("Contains corp_internal_code\n", encoding="utf-8")
+        auto_blocked = self.run_export(code=2)
+        self.assertEqual(auto_blocked["error"], "DENY_MATCH")
+        self.assertFalse(self.dst.exists())
+        (self.src / "README.md").write_text("# Clean Public README\n", encoding="utf-8")
+
+        # 3. 目标目录含损坏 .git（git ls-files 失败）时必须 fail-closed 阻断且不写入文件
+        self.dst.mkdir()
+        (self.dst / ".git").write_text("gitdir: /nonexistent/broken/gitdir\n", encoding="utf-8")
+        (self.dst / ".gitignore").write_text("/work/*\n!/work/.gitkeep\n", encoding="utf-8")
+        git_blocked = self.run_export(code=2)
+        self.assertEqual(git_blocked["error"], "TARGET_GIT_CHECK_FAILED")
+        self.assertFalse((self.dst / "README.md").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -35,17 +35,30 @@ PUBLIC_WORK_IGNORE = (
     "/work/*\n"
     "!/work/.gitkeep\n"
 )
+BUILTIN_DENY_RULES = (
+    ("builtin:private_key", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
+    ("builtin:macos_user_path", re.compile(r"/" + r"Users/[A-Za-z0-9._-]+/")),
+    ("builtin:windows_user_path", re.compile(r"[A-Za-z]:\\Users\\[A-Za-z0-9._-]+\\")),
+    ("builtin:aws_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    ("builtin:github_token", re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b")),
+    ("builtin:openai_key", re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_-]{24,}\b")),
+)
 
 
-def load_deny_rules(deny_files, inline_rules):
+def load_deny_rules(deny_files, inline_rules, *, default_deny_file=None):
     raw_lines = []
-    for file_path in deny_files:
+    effective_files = list(deny_files or ())
+    if not effective_files and default_deny_file is not None:
+        df = Path(default_deny_file)
+        if df.is_file() and not df.is_symlink():
+            effective_files.append(str(df))
+    for file_path in effective_files:
         path = Path(file_path).expanduser().resolve()
         if not path.is_file():
             raise ValueError(f"禁用词清单不存在：{path}")
         raw_lines.extend(path.read_text(encoding="utf-8").splitlines())
     raw_lines.extend(inline_rules or [])
-    rules = []
+    rules = list(BUILTIN_DENY_RULES)
     for line in raw_lines:
         item = line.strip()
         if not item or item.startswith("#"):
@@ -127,16 +140,20 @@ def scan_files(file_pairs, rules):
 
 def check_target_git_hygiene(dst_root):
     if not (dst_root / ".git").exists():
-        return []
+        return None, []
     env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null")
-    p = subprocess.run(
-        ["git", "-C", str(dst_root), "ls-files", "work", ".local", "tmp"],
-        capture_output=True, text=True, env=env,
-    )
+    try:
+        p = subprocess.run(
+            ["git", "-C", str(dst_root), "ls-files", "work", ".local", "tmp"],
+            capture_output=True, text=True, env=env,
+        )
+    except OSError as exc:
+        return f"无法执行 git ls-files（fail-closed 阻断）：{exc}", []
     if p.returncode != 0:
-        return []
+        detail = (p.stderr or p.stdout or "").strip() or f"exit={p.returncode}"
+        return f"git ls-files 失败（fail-closed 阻断）：{detail}", []
     bad = [line.strip() for line in p.stdout.splitlines() if line.strip() and line.strip() != "work/.gitkeep"]
-    return bad
+    return None, bad
 
 
 def export_repo(src_root, dst_root, *, deny_files=(), deny_rules=(), dry_run=False, run_check=False):
@@ -147,7 +164,9 @@ def export_repo(src_root, dst_root, *, deny_files=(), deny_rules=(), dry_run=Fal
     if dst_root.is_relative_to(src_root) or src_root.is_relative_to(dst_root):
         raise ValueError("目标目录与源仓库目录不能互相嵌套。")
 
-    rules = load_deny_rules(deny_files, deny_rules)
+    rules = load_deny_rules(
+        deny_files, deny_rules, default_deny_file=src_root / ".local/export-deny.txt",
+    )
     file_pairs = iter_whitelisted_files(src_root)
     if not file_pairs:
         raise ValueError("白名单内未找到可导出的框架文件。")
@@ -156,7 +175,9 @@ def export_repo(src_root, dst_root, *, deny_files=(), deny_rules=(), dry_run=Fal
     if hits:
         return 2, {"ok": False, "error": "DENY_MATCH", "hits": hits}
 
-    bad_tracked = check_target_git_hygiene(dst_root)
+    git_err, bad_tracked = check_target_git_hygiene(dst_root)
+    if git_err:
+        return 2, {"ok": False, "error": "TARGET_GIT_CHECK_FAILED", "message": git_err}
     if bad_tracked:
         return 2, {"ok": False, "error": "PRIVATE_TRACKED_IN_TARGET", "files": bad_tracked}
 

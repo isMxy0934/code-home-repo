@@ -371,9 +371,6 @@ REVIEW_TASK_FIELDS = (
 )
 
 
-REVIEW_BODY_LIMIT = 8000
-
-
 def _review_view_payload(store, ws, task, args):
     """独立盲审视角：只暴露目标、约束、验收条件、关联方案/用例与待审版本，严格隔离历史审查结论与开发备注。"""
     work_name = store.work["name"]
@@ -428,6 +425,7 @@ def _review_view_payload(store, ws, task, args):
             out[k] = base[k]
     raw_body = (task.get("body") or "").strip()
     if raw_body:
+        # 盲审禁止回退调用 task show，任务正文必须完整直出以免遗漏尾部强约束。
         out["body"] = raw_body
         out["body_truncated"] = False
     allowed_skill_names = set()
@@ -977,7 +975,15 @@ def _record_telemetry(args, result, duration_ms, pack=None):
         event["pack"] = pack
     if not ok:
         err = result.get("error") or {}
-        event["error"] = err.get("code") or "UNKNOWN"
+        err_code = err.get("code") or "UNKNOWN"
+        # 常规只读查重未命中与观测留痕型 verify record（unknown）不计入失败遥测。
+        if cmd == "task resolve" and err_code == "NOT_FOUND":
+            return
+        if (cmd == "verify record" and err_code == "INCOMPLETE"
+                and isinstance(result.get("result"), dict)
+                and result["result"].get("status") == "unknown"):
+            return
+        event["error"] = err_code
         raw_gaps = err.get("gaps")
         if raw_gaps is None and isinstance(result.get("result"), dict):
             raw_gaps = result["result"].get("gaps")

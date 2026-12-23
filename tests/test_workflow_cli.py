@@ -685,6 +685,10 @@ class MigrationGuards(CLI):
         self.assertFalse(events_path.exists())
 
         self.invoke("task", "check", t, code=4)
+        # 常规查重未命中（task resolve NOT_FOUND）与观测留痕（verify record unknown）不计入失败遥测
+        self.invoke("task", "resolve", "--query", "never-matched-task-xyz", code=2, error="NOT_FOUND")
+        self.call("verify", "record", "--observation", "--env", "prod", "--candidate", "v1",
+                  data={"summary": "observation"}, code=4)
         self.call("task", "advance", t, "--conclusion", "SECRET_CONCLUSION_XYZ", "--rev", 1)
         self.call("task", "complete", t, "--rev", 2)
 
@@ -698,6 +702,15 @@ class MigrationGuards(CLI):
         self.assertEqual(stats["top_gaps"], [{"gap": "missing_conclusion", "count": 1}])
         self.assertEqual(stats["completed_tasks"]["total"], 1)
         self.assertEqual(stats["completed_tasks"]["avg_rev"], 3.0)
+        # 真正验收失败（verify record status=fail）仍计入失败遥测
+        ref = self.case()
+        gt = self.gated_task(ref)
+        self.call("verify", "record", "--task", gt, "--case", ref,
+                  data={"samples": {ref: dict(SAMPLE, errors=20)}}, code=4)
+        stats2 = self.call("retro", "stats", "--days", 14)
+        self.assertEqual(stats2["failures"], 2)
+        self.assertTrue(any(item["cmd"] == "verify record" and item["error"] == "INCOMPLETE"
+                            for item in stats2["top_errors"]))
         self.invoke("retro", "stats", "--days", 0, code=2, error="INVALID_INPUT")
 
 
