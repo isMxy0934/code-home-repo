@@ -126,6 +126,53 @@ class Acceptance(CLI):
         path.unlink()
         self.assertIn(ref + ":stale_replay", self.call("task", "check", t, code=4)["gaps"])
 
+    def test_write_response_strips_historical_version_body_and_rules(self):
+        plan = self.call("plan", "create", "--repo", "backend", "--title", "分阶段方案",
+                         data={"body": "## 背景\nV1 方案正文"})
+        pid = plan["id"]
+        c1 = self.call("plan", "confirm", pid, "--rev", 1)
+        self.assertEqual(len(c1["versions"]), 1)
+        self.assertEqual(c1["versions"][0]["version"], 1)
+        self.assertEqual(c1["versions"][0]["title"], "分阶段方案")
+        self.assertTrue(c1["versions"][0].get("published"))
+        self.assertNotIn("body", c1["versions"][0])
+
+        r1 = self.call("plan", "revise", pid, "--rev", 2,
+                       data={"body": "## 背景\nV2 修订正文"})
+        self.assertEqual(len(r1["versions"]), 1)
+        self.assertEqual(r1["versions"][0]["version"], 1)
+        self.assertEqual(r1["versions"][0]["title"], "分阶段方案")
+        self.assertTrue(r1["versions"][0].get("published"))
+        self.assertNotIn("body", r1["versions"][0])
+
+        c2 = self.call("plan", "confirm", pid, "--rev", 3)
+        self.assertEqual(len(c2["versions"]), 2)
+        for idx, entry in enumerate(c2["versions"], start=1):
+            self.assertEqual(entry["version"], idx)
+            self.assertEqual(entry["title"], "分阶段方案")
+            self.assertTrue(entry.get("published"))
+            self.assertNotIn("body", entry)
+
+        v1_doc = self.call("plan", "show", pid, "--version", 1)
+        v2_doc = self.call("plan", "show", pid, "--version", 2)
+        self.assertEqual(v1_doc["body"], "## 背景\nV1 方案正文")
+        self.assertEqual(v2_doc["body"], "## 背景\nV2 修订正文")
+
+        case = self.call("case", "create", "--repo", "backend", "--title", "回包瘦身用例",
+                         data={"rules": {"runner": "checklist-v1"}, "body": "验证用例说明正文"})
+        cid = case["id"]
+        pub = self.call("case", "publish", cid, "--rev", 1)
+        self.assertEqual(len(pub["versions"]), 1)
+        self.assertEqual(pub["versions"][0]["version"], 1)
+        self.assertEqual(pub["versions"][0]["title"], "回包瘦身用例")
+        self.assertTrue(pub["versions"][0].get("published"))
+        self.assertNotIn("body", pub["versions"][0])
+        self.assertNotIn("rules", pub["versions"][0])
+
+        cv1 = self.call("case", "show", cid, "--version", 1)
+        self.assertEqual(cv1["body"], "验证用例说明正文")
+        self.assertEqual(cv1["rules"], {"runner": "checklist-v1"})
+
 
 class Tools(CLI):
     def setup_env(self):

@@ -695,6 +695,12 @@ def change(store, workspace, a, data):
     if not a.dry_run:
         store.write(doc, prev)
     out = without_private(doc)
+    if isinstance(out.get("versions"), list):
+        out["versions"] = [
+            {k: entry[k] for k in ("version", "published", "title", "cases") if k in entry}
+            if isinstance(entry, dict) else entry
+            for entry in out["versions"]
+        ]
     if kind == "task" and action == "cancel":
         impacted = getattr(a, "_impacted_dependents", None)
         if impacted:
