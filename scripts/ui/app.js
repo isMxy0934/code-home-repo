@@ -668,44 +668,44 @@
       }
     };
 
+    if (kind === "plan") {
+      if (rec.dag_summary && Array.isArray(rec.dag_summary.nodes) && rec.dag_summary.nodes.length) {
+        renderPlanProgressChain(body, rec.dag_summary);
+      }
+      if (rec.body) {
+        const sec = el("div", "drawer-sec");
+        sec.appendChild(el("div", "drawer-sec-label", "方案正文（划选文字可快速批注）"));
+        renderSafeMarkdown(sec, rec.body, true);
+        body.appendChild(sec);
+      }
+      if (rec.reason) {
+        const sec = el("div", "drawer-sec");
+        sec.appendChild(el("div", "drawer-sec-label", "说明 / 原因"));
+        renderSafeMarkdown(sec, rec.reason, true);
+        body.appendChild(sec);
+      }
+      const annSec = el("div", "drawer-sec");
+      annSec.id = "drawerAnnotations";
+      renderDrawerAnnotations(annSec, (fbData && fbData.ok && Array.isArray(fbData.items)) ? fbData.items : []);
+      body.appendChild(annSec);
+
+      addRelationChips("关联记录", rec.links);
+      const chainTaskIds = new Set(
+        ((rec.dag_summary && Array.isArray(rec.dag_summary.nodes)) ? rec.dag_summary.nodes : []).map((n) => n.id)
+      );
+      const nonChainRefs = Array.isArray(rec.referenced_by)
+        ? rec.referenced_by.filter((r) => !(r && chainTaskIds.has(r.id)))
+        : [];
+      addRelationChips("其他引用", nonChainRefs);
+      return;
+    }
+
     if (kind === "verify" && rec.task) addRelationChips("所属任务", [rec.task]);
     addRelationChips("前置依赖", rec.depends_on);
     addRelationChips("阻塞上游", rec.blocked_by);
     addRelationChips("下游任务", rec.dependents);
     addRelationChips("关联记录", rec.links);
     addRelationChips("被引用", rec.referenced_by);
-
-    if (kind === "plan" && rec.dag_summary && Array.isArray(rec.dag_summary.nodes) && rec.dag_summary.nodes.length) {
-      const ds = rec.dag_summary;
-      const dagSec = el("div", "drawer-sec");
-      const dagHead = el("div", "chip-row");
-      dagHead.appendChild(el("span", "drawer-sec-label", "方案任务依赖"));
-      dagHead.appendChild(el("span", ds.all_done ? "badge b-done" : "badge b-neutral", ds.done + "/" + ds.total + " 已完成"));
-      dagSec.appendChild(dagHead);
-      const stripEl = el("div", "dag-strip");
-      const layers = computeDagLayers(ds.nodes);
-      layers.forEach((layerNodes, idx) => {
-        if (idx > 0) stripEl.appendChild(el("div", "dag-arrow", "→"));
-        const col = el("div", "dag-col");
-        layerNodes.forEach((n) => {
-          const btn = el("button", "dag-node");
-          btn.type = "button";
-          btn.addEventListener("click", () => openDetail("task", n.id, { pushHistory: true }));
-          const top = el("div", "dag-node-top");
-          const idWrap = el("span", "dag-node-id");
-          idWrap.appendChild(el("span", dotClassFor(n.dag_state || n.status)));
-          idWrap.appendChild(el("span", "", n.id));
-          top.appendChild(idWrap);
-          top.appendChild(el("span", badgeClassFor(n.dag_state || n.status), (n.dag_state || n.status || "").toUpperCase()));
-          btn.appendChild(top);
-          btn.appendChild(el("div", "dag-node-title", n.title || n.id));
-          col.appendChild(btn);
-        });
-        stripEl.appendChild(col);
-      });
-      dagSec.appendChild(stripEl);
-      body.appendChild(dagSec);
-    }
 
     if (rec.acceptance) {
       const sec = el("div", "drawer-sec");
@@ -760,29 +760,125 @@
     }
   }
 
-  function computeDagLayers(nodes) {
-    const byId = new Map();
-    nodes.forEach((n) => byId.set(n.id, n));
-    const memo = new Map();
-    const visiting = new Set();
-    function depthOf(id) {
-      if (memo.has(id)) return memo.get(id);
-      if (visiting.has(id)) return 0;
-      visiting.add(id);
-      const n = byId.get(id);
-      const deps = (n && Array.isArray(n.depends_on) ? n.depends_on : []).filter((d) => byId.has(d));
-      const d = deps.length ? 1 + Math.max(...deps.map(depthOf)) : 0;
-      visiting.delete(id);
-      memo.set(id, d);
-      return d;
-    }
-    const layers = [];
-    nodes.forEach((n) => {
-      const d = depthOf(n.id);
-      while (layers.length <= d) layers.push([]);
-      layers[d].push(n);
+  function formatBlockedLabels(blockedBy, nodeIndexById) {
+    if (!Array.isArray(blockedBy) || !blockedBy.length) return [];
+    const labels = [];
+    const pushUnique = (lbl) => {
+      if (lbl && !labels.includes(lbl)) labels.push(lbl);
+    };
+    blockedBy.forEach((b) => {
+      if (!b || typeof b !== "object") return;
+      if (b.reason === "plan_unconfirmed") {
+        pushUnique("等方案确认");
+      } else if (b.reason === "upstream_cancelled") {
+        pushUnique("上游已取消");
+      } else if (b.reason === "missing_dependency") {
+        pushUnique("缺前置依赖");
+      } else {
+        const title = String(b.title || "").trim();
+        const m = title.match(/^(T\d+)\b/i);
+        if (m) {
+          pushUnique("等 " + m[1].toUpperCase());
+        } else if (nodeIndexById && nodeIndexById.has(b.id)) {
+          pushUnique("等 #" + nodeIndexById.get(b.id));
+        } else if (b.id) {
+          pushUnique("等 " + b.id);
+        }
+      }
     });
-    return layers;
+    return labels;
+  }
+
+  function renderPlanProgressChain(container, ds) {
+    if (!ds || !Array.isArray(ds.nodes) || !ds.nodes.length) return;
+    const nodes = ds.nodes;
+    const nodeIndexById = new Map();
+    nodes.forEach((n, idx) => { if (n && n.id) nodeIndexById.set(n.id, idx + 1); });
+
+    let doneCnt = 0;
+    let readyCnt = 0;
+    let blockedCnt = 0;
+    let stalledCnt = 0;
+    nodes.forEach((n) => {
+      const st = n.dag_state || n.status || "";
+      if (st === "done") doneCnt += 1;
+      else if (st === "ready") readyCnt += 1;
+      else if (st === "stalled") stalledCnt += 1;
+      else if (st === "blocked") blockedCnt += 1;
+    });
+    const total = nodes.length;
+    const pct = total > 0 ? Math.round((doneCnt / total) * 100) : 0;
+
+    const card = el("div", "chain-card");
+    const head = el("div", "chain-head");
+    head.appendChild(el("span", "drawer-sec-label", "任务进度链"));
+    const parts = [doneCnt + "/" + total + " 已完成"];
+    if (readyCnt > 0) parts.push(readyCnt + " 就绪");
+    if (blockedCnt > 0) parts.push(blockedCnt + " 等待");
+    if (stalledCnt > 0) parts.push(stalledCnt + " 停滞");
+    head.appendChild(el("span", "chain-summary", parts.join(" · ")));
+    card.appendChild(head);
+
+    const pWrap = el("div", "chain-progress-wrap");
+    const pTrack = el("div", "chain-progress-track");
+    const pFill = el("div", "chain-progress-fill");
+    pFill.style.width = pct + "%";
+    pTrack.appendChild(pFill);
+    pWrap.appendChild(pTrack);
+    card.appendChild(pWrap);
+
+    const list = el("div", "chain-list");
+    nodes.forEach((n) => {
+      const st = n.dag_state || n.status || "blocked";
+      const item = el("button", "chain-item state-" + st);
+      item.type = "button";
+      item.addEventListener("click", () => openDetail("task", n.id, { pushHistory: true }));
+
+      let iconChar = "○";
+      let iconCls = "chain-icon ic-blocked";
+      if (st === "done") { iconChar = "✓"; iconCls = "chain-icon ic-done"; }
+      else if (st === "ready") { iconChar = "●"; iconCls = "chain-icon ic-ready"; }
+      else if (st === "stalled") { iconChar = "●"; iconCls = "chain-icon ic-stalled"; }
+      else if (st === "cancelled") { iconChar = "×"; iconCls = "chain-icon ic-cancelled"; }
+      item.appendChild(el("span", iconCls, iconChar));
+
+      const main = el("div", "chain-main");
+      main.appendChild(el("div", "chain-title", n.title || n.id));
+      main.appendChild(el("div", "chain-sub", n.id));
+      item.appendChild(main);
+
+      const meta = el("div", "chain-meta");
+      if (st === "done") {
+        meta.appendChild(el("span", "badge b-done", "已完成"));
+      } else if (st === "ready") {
+        meta.appendChild(el("span", "badge b-ready", "当前可执行"));
+      } else if (st === "stalled") {
+        const sLbl = Array.isArray(n.stall_reasons) && n.stall_reasons.length ? n.stall_reasons.join(", ") : "已阻塞";
+        meta.appendChild(el("span", "badge b-bad", sLbl));
+      } else if (st === "cancelled") {
+        meta.appendChild(el("span", "badge b-neutral", "已取消"));
+      } else {
+        const waitLabels = formatBlockedLabels(n.blocked_by, nodeIndexById);
+        if (waitLabels.length) {
+          waitLabels.slice(0, 2).forEach((lbl) => meta.appendChild(el("span", "badge b-neutral", lbl)));
+        } else {
+          meta.appendChild(el("span", "badge b-neutral", "等待前置"));
+        }
+      }
+      item.appendChild(meta);
+      list.appendChild(item);
+    });
+    card.appendChild(list);
+    container.appendChild(card);
+  }
+
+  function getStandaloneTasks(data) {
+    const dag = (data && data.dag) || {};
+    const isStandalone = (t) => t && (!Array.isArray(t.plan_ids) || t.plan_ids.length === 0);
+    const stalledIds = new Set((dag.stalled_tasks || []).map((t) => t.id));
+    const ready = (dag.ready_tasks || []).filter(isStandalone);
+    const blocked = (dag.blocked_tasks || []).filter((t) => isStandalone(t) && !stalledIds.has(t.id));
+    return { ready, blocked, total: ready.length + blocked.length };
   }
 
   function applyViewFilter() {
@@ -795,16 +891,25 @@
 
     $("secSummary").classList.toggle("hidden", !isAll);
     $("secPlans").classList.toggle("hidden", !(isAll || isPlans));
-    $("secTasks").classList.toggle("hidden", !(isAll || isTasks));
     $("secIdeas").classList.toggle("hidden", !isIdeas);
     $("secIssues").classList.toggle("hidden", !isIssues);
     $("secFeedback").classList.toggle("hidden", !isFb);
+
     if (!isAll) {
       $("secAttention").classList.add("hidden");
+      $("secDraftPlans").classList.add("hidden");
+      $("secTasks").classList.toggle("hidden", !isTasks);
     } else if (lastOverviewData) {
       const att = lastOverviewData.attention || {};
-      const attTotal = (att.stalled_tasks || []).length + (att.pending_signoff || []).length + (att.draft_plans || []).length;
+      const attTotal = (att.stalled_tasks || []).length + (att.pending_signoff || []).length;
       $("secAttention").classList.toggle("hidden", attTotal === 0);
+      const standalone = getStandaloneTasks(lastOverviewData);
+      $("secTasks").classList.toggle("hidden", standalone.total === 0);
+      const draftCount = (lastOverviewData.plans || []).filter((p) => p.status === "draft").length;
+      $("secDraftPlans").classList.toggle("hidden", draftCount === 0);
+    } else {
+      $("secTasks").classList.add("hidden");
+      $("secDraftPlans").classList.add("hidden");
     }
 
     document.querySelectorAll('[data-view]').forEach((btn) => {
@@ -814,35 +919,112 @@
     if (lastOverviewData && (isAll || isPlans)) {
       renderPlansSection(lastOverviewData);
     }
+    if (lastOverviewData && isAll) {
+      renderDraftPlansSection(lastOverviewData);
+    }
     if (lastOverviewData && (isAll || isTasks)) {
       renderTasksSection(lastOverviewData);
     }
   }
 
+  function makePlanConfirmButton(p) {
+    const cbtn = el("button", "btn btn-sm draft-confirm-btn", "确认方案");
+    cbtn.type = "button";
+    cbtn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      cbtn.disabled = true;
+      const res = await apiPost("/api/action/plan-confirm", { work: currentWork, id: p.id, rev: p.rev });
+      cbtn.disabled = false;
+      toast(res.ok ? "已确认方案 " + p.id : ((res.error && res.error.message) || "确认失败"));
+      if (res.ok) loadOverview();
+    });
+    return cbtn;
+  }
+
   function renderPlanCard(p, showConfirmBtn) {
-    const grp = el("div", "plan-group");
+    const isDraft = p.status === "draft";
+    const grp = el("div", "plan-group" + (isDraft ? " is-draft" : ""));
+    makeRowClickable(grp, () => openDetail("plan", p.id));
+
     const head = el("div", "plan-head");
-    makeRowClickable(head, () => openDetail("plan", p.id));
-    head.appendChild(el("span", dotClassFor(p.status)));
+    head.appendChild(el("span", isDraft ? "dot dot-muted" : dotClassFor(p.status)));
     head.appendChild(el("span", "row-id", p.id));
     head.appendChild(el("span", "plan-title", p.title || p.id));
     const meta = el("div", "row-meta");
-    if (p.version) meta.appendChild(el("span", "badge b-neutral", "v" + p.version));
-    meta.appendChild(el("span", badgeClassFor(p.status), p.status || "plan"));
-    if (showConfirmBtn && p.status === "draft" && p.rev) {
-      const cbtn = el("button", "btn btn-sm", "确认方案");
-      cbtn.type = "button";
-      cbtn.addEventListener("click", async (ev) => {
-        ev.stopPropagation();
-        const res = await apiPost("/api/action/plan-confirm", { work: currentWork, id: p.id, rev: p.rev });
-        toast(res.ok ? "已确认方案 " + p.id : ((res.error && res.error.message) || "确认失败"));
-        if (res.ok) loadOverview();
-      });
-      meta.appendChild(cbtn);
+    if (isDraft && p.dag_progress && p.dag_progress.total > 0) {
+      const unlockCnt = Math.max(0, (p.dag_progress.total || 0) - (p.dag_progress.done || 0));
+      if (unlockCnt > 0) meta.appendChild(el("span", "draft-meta-note", unlockCnt + " 项任务待解锁"));
+    }
+    if (p.version && !isDraft) meta.appendChild(el("span", "badge b-neutral", "v" + p.version));
+    meta.appendChild(el("span", isDraft ? "badge b-neutral" : badgeClassFor(p.status), isDraft ? "草稿" : (p.status || "plan")));
+    if (showConfirmBtn && isDraft && p.rev) {
+      meta.appendChild(makePlanConfirmButton(p));
     }
     head.appendChild(meta);
     grp.appendChild(head);
+
+    if (!isDraft && p.dag_progress && p.dag_progress.total > 0) {
+      const prog = p.dag_progress;
+      const total = Number(prog.total || 0);
+      const done = Number(prog.done || 0);
+      const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+
+      const pRow = el("div", "plan-progress");
+      const track = el("div", "plan-progress-track");
+      const fill = el("div", "plan-progress-fill");
+      fill.style.width = pct + "%";
+      track.appendChild(fill);
+      pRow.appendChild(track);
+      pRow.appendChild(el("span", "plan-progress-text num", done + "/" + total + " 已完成"));
+
+      if (prog.stalled > 0) {
+        pRow.appendChild(el("span", "badge b-bad", prog.stalled + " 停滞"));
+      }
+      if (prog.current && prog.current.id) {
+        const focus = el("span", "plan-focus-pill");
+        focus.appendChild(el("span", "dot dot-ready"));
+        focus.appendChild(el("span", "plan-focus-text", "当前：" + (prog.current.title || prog.current.id)));
+        pRow.appendChild(focus);
+      } else if (done >= total) {
+        pRow.appendChild(el("span", "badge b-done", "全部完成"));
+      } else if (prog.blocked > 0) {
+        pRow.appendChild(el("span", "badge b-neutral", prog.blocked + " 项排队"));
+      }
+      grp.appendChild(pRow);
+    }
     return grp;
+  }
+
+  function renderDraftPlansSection(data) {
+    const plans = Array.isArray(data.plans) ? data.plans : [];
+    const draftPlans = plans.filter((p) => p.status === "draft");
+    const sec = $("secDraftPlans");
+    const box = $("listDraftPlans");
+    clear(box);
+    if (currentView !== "all" || !draftPlans.length) {
+      sec.classList.add("hidden");
+      return;
+    }
+    sec.classList.remove("hidden");
+    $("cntDraftPlans").textContent = String(draftPlans.length);
+    draftPlans.forEach((p) => {
+      const row = el("div", "row draft-row");
+      makeRowClickable(row, () => openDetail("plan", p.id));
+      row.appendChild(el("span", "dot dot-muted"));
+      row.appendChild(el("span", "row-id", p.id));
+      row.appendChild(el("span", "row-title", p.title || p.id));
+      const meta = el("div", "row-meta");
+      if (p.dag_progress && p.dag_progress.total > 0) {
+        const unlockCnt = Math.max(0, (p.dag_progress.total || 0) - (p.dag_progress.done || 0));
+        if (unlockCnt > 0) meta.appendChild(el("span", "draft-meta-note", unlockCnt + " 项任务待解锁"));
+      }
+      meta.appendChild(el("span", "badge b-neutral", "草稿"));
+      if (p.rev) {
+        meta.appendChild(makePlanConfirmButton(p));
+      }
+      row.appendChild(meta);
+      box.appendChild(row);
+    });
   }
 
   function renderPlansSection(data) {
@@ -865,9 +1047,11 @@
         return;
       }
       if (confirmedPlans.length) {
+        if (draftPlans.length) planBox.appendChild(el("div", "plans-subhead", "正在推进 · " + confirmedPlans.length));
         confirmedPlans.forEach((p) => planBox.appendChild(renderPlanCard(p, false)));
       }
       if (draftPlans.length) {
+        if (confirmedPlans.length) planBox.appendChild(el("div", "plans-subhead", "待确认草稿 · " + draftPlans.length));
         draftPlans.forEach((p) => planBox.appendChild(renderPlanCard(p, true)));
       }
       if (otherPlans.length) {
@@ -876,7 +1060,7 @@
       return;
     }
 
-    // Overview ("all"): ONLY expand confirmed active plans; NEVER duplicate draft plan rows/buttons here
+    // Overview ("all"): hero confirmed plans with progress bar + focus task
     $("secPlansTitle").textContent = "正在推进 · 活跃主线方案";
     $("cntPlans").textContent = String(confirmedPlans.length);
     if (!confirmedPlans.length) {
@@ -907,7 +1091,7 @@
     const dag = data.dag || {};
     const readyCount = (dag.ready_tasks || []).length;
     const blockedCount = (dag.blocked_tasks || []).length;
-    const activeCount = readyCount + blockedCount;
+    const stalledCount = (dag.stalled_tasks || []).length;
     const doneCount = (data.done_tasks || []).length;
     const ideaCount = Number(data.idea_count || 0);
     const issueCount = Number(data.issue_count || 0);
@@ -918,14 +1102,14 @@
         label: "方案",
         value: plans.length,
         sub: confirmedCount + " 活跃 · " + draftCount + " 草稿",
-        dot: confirmedCount ? "dot dot-done" : (draftCount ? "dot dot-warn" : "dot dot-muted"),
+        dot: confirmedCount ? "dot dot-done" : "dot dot-muted",
         view: "plans",
       },
       {
-        label: "进行中任务",
-        value: activeCount,
-        sub: blockedCount ? (readyCount + " 就绪 · " + blockedCount + " 阻塞") : (readyCount + " 就绪 · " + doneCount + " 已完成"),
-        dot: blockedCount ? "dot dot-warn" : (activeCount ? "dot dot-ready" : "dot dot-muted"),
+        label: "当前可执行",
+        value: readyCount,
+        sub: blockedCount + " 排队 · " + doneCount + " 已完成",
+        dot: readyCount ? "dot dot-ready" : (stalledCount ? "dot dot-bad" : "dot dot-muted"),
         view: "tasks",
       },
       {
@@ -969,25 +1153,13 @@
     const dag = data.dag || {};
     const ready = dag.ready_tasks || [];
     const blocked = dag.blocked_tasks || [];
+    const stalled = dag.stalled_tasks || [];
     const done = data.done_tasks || [];
     const taskBox = $("listTasks");
     clear(taskBox);
 
     const isOverview = currentView === "all";
     const allTasksBtn = $("btnAllTasks");
-    const activeTotal = ready.length + blocked.length;
-    const allTotal = activeTotal + done.length;
-
-    $("secTasksTitle").textContent = isOverview ? "正在进行的任务" : "全部任务队列";
-    $("cntTasks").textContent = String(isOverview ? activeTotal : allTotal);
-    if (allTasksBtn) {
-      if (isOverview && done.length > 0) {
-        allTasksBtn.textContent = "全部任务 (" + allTotal + ") →";
-        allTasksBtn.classList.remove("hidden");
-      } else {
-        allTasksBtn.classList.add("hidden");
-      }
-    }
 
     const appendTaskGroup = (label, items, stateKey) => {
       if (!items.length) return;
@@ -995,35 +1167,71 @@
       items.forEach((t) => {
         const row = el("div", "row");
         makeRowClickable(row, () => openDetail("task", t.id));
-        row.appendChild(el("span", dotClassFor(stateKey)));
+        const rowDot = stateKey === "blocked" ? "dot dot-muted" : dotClassFor(stateKey);
+        row.appendChild(el("span", rowDot));
         row.appendChild(el("span", "row-id", t.id));
         row.appendChild(el("span", "row-title", t.title || t.id));
         const meta = el("div", "row-meta");
-        if (Array.isArray(t.blocked_by) && t.blocked_by.length) {
-          t.blocked_by.forEach((b) => {
-            meta.appendChild(el("span", "badge b-warn", "等 " + b.id));
-          });
-        } else if (Array.isArray(t.depends_on) && t.depends_on.length) {
-          meta.appendChild(el("span", "badge b-neutral", "deps " + t.depends_on.length));
+        if (stateKey === "stalled") {
+          const reasonText = Array.isArray(t.stall_reasons) && t.stall_reasons.length ? t.stall_reasons.join(", ") : "已阻塞";
+          meta.appendChild(el("span", "badge b-bad", reasonText));
+        } else if (stateKey === "blocked") {
+          const waitLabels = formatBlockedLabels(t.blocked_by, null);
+          if (waitLabels.length) {
+            waitLabels.slice(0, 2).forEach((lbl) => meta.appendChild(el("span", "badge b-neutral", lbl)));
+          } else {
+            meta.appendChild(el("span", "badge b-neutral", "等待前置"));
+          }
+        } else if (stateKey === "ready") {
+          if (t.status && t.status !== "active" && t.status !== "done") {
+            meta.appendChild(el("span", "badge b-warn", t.status));
+          }
+          meta.appendChild(el("span", "badge b-ready", "当前可执行"));
+        } else if (stateKey === "done") {
+          meta.appendChild(el("span", "badge b-done", "已完成"));
         }
-        if (t.status && t.status !== "active" && t.status !== "done" && stateKey === "ready") {
-          meta.appendChild(el("span", "badge b-warn", t.status));
-        }
-        meta.appendChild(el("span", badgeClassFor(stateKey), stateKey.toUpperCase()));
         row.appendChild(meta);
         taskBox.appendChild(row);
       });
     };
 
-    appendTaskGroup("就绪", ready, "ready");
-    appendTaskGroup("等待前置", blocked, "blocked");
-    if (!isOverview) {
-      appendTaskGroup("近期完成", done, "done");
+    if (isOverview) {
+      const standalone = getStandaloneTasks(data);
+      if (standalone.total === 0) {
+        $("secTasks").classList.add("hidden");
+        return;
+      }
+      $("secTasks").classList.remove("hidden");
+      $("secTasksTitle").textContent = "独立任务";
+      $("cntTasks").textContent = String(standalone.total);
+      if (allTasksBtn) {
+        const allTotal = ready.length + blocked.length + done.length;
+        if (allTotal > standalone.total) {
+          allTasksBtn.textContent = "全部任务 (" + allTotal + ") →";
+          allTasksBtn.classList.remove("hidden");
+        } else {
+          allTasksBtn.classList.add("hidden");
+        }
+      }
+      appendTaskGroup("当前可执行", standalone.ready, "ready");
+      appendTaskGroup("等待前置", standalone.blocked, "blocked");
+      return;
     }
+
+    const stalledIds = new Set(stalled.map((t) => t.id));
+    const blockedOnly = blocked.filter((t) => !stalledIds.has(t.id));
+    const allTotal = stalled.length + ready.length + blockedOnly.length + done.length;
+
+    $("secTasksTitle").textContent = "全部任务队列";
+    $("cntTasks").textContent = String(allTotal);
+    if (allTasksBtn) allTasksBtn.classList.add("hidden");
+
+    appendTaskGroup("阻塞停滞", stalled, "stalled");
+    appendTaskGroup("当前可执行", ready, "ready");
+    appendTaskGroup("等待前置", blockedOnly, "blocked");
+    appendTaskGroup("已完成", done, "done");
     if (!taskBox.firstChild) {
-      taskBox.appendChild(el("div", "empty-note", isOverview
-        ? "当前暂无进行中的任务。"
-        : "当前 Work 暂无活跃或近期完成任务。"));
+      taskBox.appendChild(el("div", "empty-note", "当前 Work 暂无活跃或已完成任务。"));
     }
   }
 
@@ -1180,8 +1388,8 @@
     const stalled = dag.stalled_tasks || [];
     const att = data.attention || {};
     const pendingSignoff = att.pending_signoff || [];
-    const drafts = att.draft_plans || [];
     const plans = data.plans || [];
+    const draftCount = plans.filter((p) => p.status === "draft").length;
     const done = data.done_tasks || [];
 
     const strip = $("statsStrip");
@@ -1194,16 +1402,16 @@
     };
     if (esc) addStat("dot dot-bad", stalled.length + " 停滞");
     if (pendingSignoff.length) addStat("dot dot-ready", pendingSignoff.length + " 待签收");
-    addStat("dot dot-ready", ready.length + " 就绪");
-    if (drafts.length) addStat("dot dot-warn", drafts.length + " 待确认");
-    if (blocked.length) addStat("dot dot-warn", blocked.length + " 阻塞");
+    addStat("dot dot-ready", ready.length + " 可执行");
+    if (blocked.length) addStat("dot dot-muted", blocked.length + " 排队");
+    if (draftCount) addStat("dot dot-muted", draftCount + " 草稿");
     addStat("dot dot-done", plans.length + " 方案 · " + done.length + " 完成");
 
     // 0. Overview summary metric cards
     renderSummaryGrid(data);
 
-    // 1. Attention section: stalled + pending_signoff + draft_plans
-    const attTotal = stalled.length + pendingSignoff.length + drafts.length;
+    // 1. Attention section: ONLY true alarms (stalled_tasks + pending_signoff)
+    const attTotal = stalled.length + pendingSignoff.length;
     const secAtt = $("secAttention");
     const attBox = $("listAttention");
     clear(attBox);
@@ -1212,7 +1420,7 @@
     } else {
       secAtt.classList.remove("hidden");
       $("cntAttention").textContent = String(attTotal);
-      $("attDot").className = esc ? "dot dot-bad" : "dot dot-warn";
+      $("attDot").className = esc ? "dot dot-bad" : "dot dot-ready";
       attBox.className = "surface att" + (esc ? " esc" : "");
 
       if (stalled.length) {
@@ -1248,39 +1456,16 @@
           attBox.appendChild(row);
         });
       }
-
-      if (drafts.length) {
-        attBox.appendChild(el("div", "subhead", "待确认草稿方案 · " + drafts.length));
-        drafts.forEach((p) => {
-          const row = el("div", "row");
-          makeRowClickable(row, () => openDetail("plan", p.id));
-          row.appendChild(el("span", "dot dot-warn"));
-          row.appendChild(el("span", "row-id", p.id));
-          row.appendChild(el("span", "row-title", p.title || p.id));
-          const meta = el("div", "row-meta");
-          meta.appendChild(el("span", "badge b-warn", "draft"));
-          if (p.rev) {
-            const btn = el("button", "btn btn-sm", "确认方案");
-            btn.type = "button";
-            btn.addEventListener("click", async (ev) => {
-              ev.stopPropagation();
-              const res = await apiPost("/api/action/plan-confirm", { work: currentWork, id: p.id, rev: p.rev });
-              toast(res.ok ? "已确认方案 " + p.id : ((res.error && res.error.message) || "确认失败"));
-              if (res.ok) loadOverview();
-            });
-            meta.appendChild(btn);
-          }
-          row.appendChild(meta);
-          attBox.appendChild(row);
-        });
-      }
     }
 
-    // 2. Plans section (confirmed-only on overview, full on Plans tab)
+    // 2. Hero confirmed plans (overview) or all plans (Plans tab)
     renderPlansSection(data);
 
-    // 3. Task queue (active-only on overview, full including done on Tasks tab)
+    // 3. Standalone tasks (conditional on overview) or full ascending task queue (Tasks tab)
     renderTasksSection(data);
+
+    // 4. Restrained draft plans below hero plans (overview only)
+    renderDraftPlansSection(data);
 
     applyViewFilter();
   }

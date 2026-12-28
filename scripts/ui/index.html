@@ -75,13 +75,21 @@
 
       <section id="secTasks">
         <div class="sec-head">
-          <span class="sec-title"><span class="dot dot-ready"></span><span id="secTasksTitle">正在进行的任务</span></span>
+          <span class="sec-title"><span class="dot dot-ready"></span><span id="secTasksTitle">独立任务</span></span>
           <div class="sec-head-right">
             <button id="btnAllTasks" type="button" class="link-quiet hidden">全部任务 →</button>
             <span id="cntTasks" class="sec-count">0</span>
           </div>
         </div>
         <div id="listTasks" class="surface"></div>
+      </section>
+
+      <section id="secDraftPlans" class="hidden">
+        <div class="sec-head">
+          <span class="sec-title"><span class="dot dot-muted"></span><span>待确认方案（草稿）</span></span>
+          <span id="cntDraftPlans" class="sec-count">0</span>
+        </div>
+        <div id="listDraftPlans" class="surface draft-surface"></div>
       </section>
 
       <section id="secIdeas" class="hidden">

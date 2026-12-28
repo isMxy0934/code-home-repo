@@ -1,4 +1,4 @@
-"""WorkHub Cockpit 本地驾驶舱 UI V2.1（scripts/wf_ui.py + scripts/ui/* + ./wf ui）黑盒运行态 HTTP 端到端回归测试。"""
+"""WorkHub Cockpit 本地驾驶舱 UI V2.2（scripts/wf_ui.py + scripts/ui/* + ./wf ui）黑盒运行态 HTTP 端到端回归测试。"""
 import json
 from pathlib import Path
 import re
@@ -123,13 +123,17 @@ class WfUiBlackBoxTests(CLI):
             self.assertNotIn("<select", blob)
             self.assertNotIn("POST /api/", blob)
 
-        # 关键 DOM 结构（含 Ideas/Issues、批注筛选与抽屉返回栈）
+        # 关键 DOM 结构（含 Ideas/Issues、草稿低噪区、批注筛选与抽屉返回栈）
         for dom_id in (
             'id="workNav"', 'id="fbModalMask"', 'id="drawerMask"', 'id="drawerBack"',
             'id="selBubble"', 'id="fbQuoteBox"', 'id="secFeedback"', 'id="navFbCount"',
             'id="secIdeas"', 'id="secIssues"', 'id="fbFilterOpen"', 'id="fbFilterAll"',
+            'id="secDraftPlans"', 'id="listDraftPlans"',
         ):
             self.assertIn(dom_id, html_text)
+        self.assertIn("当前可执行", js_text)
+        self.assertIn("任务进度链", js_text)
+        self.assertNotIn("draft_plans", js_text)
         self.assertIn(r'replace(/\r\n/g, "\n")', js_text)
         # 批注页加载不得用前 50 条局部计数覆盖侧栏全局 open_feedback_count
         m_fb = re.search(r"async function loadFeedbackView\(\)\s*\{.*?\n  \}", js_text, re.S)
@@ -163,8 +167,18 @@ class WfUiBlackBoxTests(CLI):
             self.assertLessEqual(spy_norm.call_count, 3, f"常规 overview 触发了 {spy_norm.call_count} 次 ./wf 调用")
         self.assertEqual(st_n, 200)
         ov_n = json.loads(body_n)
+        self.assertNotIn("draft_plans", ov_n["attention"])
         self.assertIn(t_obs["id"], {x["id"] for x in ov_n["attention"]["pending_signoff"]})
         self.assertNotIn(t1["id"], {x["id"] for x in ov_n["attention"]["pending_signoff"]})
+        self.assertEqual([p["id"] for p in ov_n["plans"]], [draft_plan["id"], conf_plan["id"]])
+        conf_ov = next(p for p in ov_n["plans"] if p["id"] == conf_plan["id"])
+        self.assertEqual(
+            conf_ov["dag_progress"],
+            {
+                "total": 2, "done": 0, "ready": 1, "blocked": 1, "stalled": 0,
+                "current": {"id": t1["id"], "title": "就绪任务 T1"},
+            },
+        )
 
         # 2b) >20 活跃方案时按 draft/confirmed 拉全（<=4 次 O(1) 调用），绝不触发 N+1 风暴
         extra_plans = [
@@ -182,8 +196,9 @@ class WfUiBlackBoxTests(CLI):
         self.assertEqual({x["id"] for x in ov["dag"]["ready_tasks"]}, {t1["id"], t_obs["id"]})
         self.assertEqual([x["id"] for x in ov["dag"]["blocked_tasks"]], [t2["id"]])
         self.assertNotIn("acceptance_issues", ov["attention"])
+        self.assertNotIn("draft_plans", ov["attention"])
         self.assertEqual(len(ov["plans"]), 2 + len(extra_plans))
-        self.assertIn(draft_plan["id"], {p["id"] for p in ov["attention"]["draft_plans"]})
+        self.assertEqual([p["id"] for p in ov["plans"][:2]], [draft_plan["id"], conf_plan["id"]])
         self.assertEqual([d["id"] for d in ov["done_tasks"]], [t_done["id"]])
 
         # 2c) 写入 105 条更新的 archived 方案后，旧 draft/confirmed 方案绝不被前 100 条混合分页遮蔽
@@ -207,10 +222,10 @@ class WfUiBlackBoxTests(CLI):
         self.assertEqual(len(plan_ids_2), 2 + len(extra_plans))
         self.assertIn(draft_plan["id"], plan_ids_2)
         self.assertIn(conf_plan["id"], plan_ids_2)
-        self.assertIn(draft_plan["id"], {p["id"] for p in ov2["attention"]["draft_plans"]})
+        self.assertNotIn("draft_plans", ov2["attention"])
         self.assertTrue(all(p["status"] != "archived" for p in ov2["plans"]))
 
-        # 3) GET /api/record：按需单次拉取 Task / Plan 详情，Plan 抽屉带出完整 dag_summary.nodes
+        # 3) GET /api/record：按需单次拉取 Task / Plan 详情，Plan 抽屉带出严格拓扑正序的 dag_summary.nodes
         st_rt, _, body_rt = self._http("GET", f"/api/record?work=demo&kind=task&id={t1['id']}")
         self.assertEqual(st_rt, 200)
         rt = json.loads(body_rt)
@@ -221,11 +236,79 @@ class WfUiBlackBoxTests(CLI):
         rp = json.loads(body_rp)
         self.assertEqual(rp["record"]["id"], conf_plan["id"])
         self.assertEqual(rp["record"]["dag_summary"]["total"], 2)
-        nodes_by_id = {n["id"]: n for n in rp["record"]["dag_summary"]["nodes"]}
-        self.assertEqual(set(nodes_by_id), {t1["id"], t2["id"]})
-        self.assertEqual(nodes_by_id[t1["id"]]["dag_state"], "ready")
-        self.assertEqual(nodes_by_id[t2["id"]]["dag_state"], "blocked")
-        self.assertEqual(nodes_by_id[t2["id"]]["depends_on"], [t1["id"]])
+        self.assertEqual([n["id"] for n in rp["record"]["dag_summary"]["nodes"]], [t1["id"], t2["id"]])
+        self.assertEqual([n["dag_state"] for n in rp["record"]["dag_summary"]["nodes"]], ["ready", "blocked"])
+        self.assertEqual(rp["record"]["dag_summary"]["nodes"][1]["depends_on"], [t1["id"]])
+
+    def test_v22_plan_centric_overview_ordering_progress_and_chain(self):
+        """V2.2 端到端回归：1 主线 confirmed Plan (T1 DONE → T2 READY → T3..T5 BLOCKED) + 3 草稿 Plan（阶段 2→3→4）正序与进度汇总。"""
+        p1 = self.call("plan", "create", "--repo", "backend", "--title", "阶段 1：手写 GPT 主线",
+                       data={"body": "## 阶段 1\n- 从零实现 GPT"})
+        self.call("plan", "confirm", p1["id"], "--rev", str(p1["rev"]))
+        p2 = self.call("plan", "create", "--repo", "backend", "--title", "阶段 2：分布式预训练",
+                       data={"body": "## 阶段 2\n- DDP 与混合精度"})
+        p3 = self.call("plan", "create", "--repo", "backend", "--title", "阶段 3：后训练与对齐",
+                       data={"body": "## 阶段 3\n- SFT 与 DPO"})
+        p4 = self.call("plan", "create", "--repo", "backend", "--title", "阶段 4：推理与部署",
+                       data={"body": "## 阶段 4\n- KV Cache 与量化"})
+
+        t1 = self._new_review_task("T1 BPE 分词与数据加载", links=[p1["id"]])
+        t2 = self._new_review_task("T2 吃透 Causal Self-Attention", links=[p1["id"]], depends_on=[t1["id"]])
+        t3 = self._new_review_task("T3 搭建完整 Transformer Block", links=[p1["id"]], depends_on=[t2["id"]])
+        t4 = self._new_review_task("T4 前向推理与文本生成", links=[p1["id"]], depends_on=[t3["id"]])
+        t5 = self._new_review_task("T5 训练脚本与 Loss 收敛", links=[p1["id"]], depends_on=[t4["id"]])
+        self.call("task", "complete", t1["id"], "--rev", str(t1["rev"]), "--conclusion", "已完成分词器")
+
+        t6 = self._new_review_task("T6 DDP 数据并行", links=[p2["id"]])
+        t7 = self._new_review_task("T7 混合精度训练", links=[p2["id"]], depends_on=[t6["id"]])
+        t8 = self._new_review_task("T8 SFT 指令微调", links=[p3["id"]])
+        t9 = self._new_review_task("T9 偏好对齐训练", links=[p3["id"]], depends_on=[t8["id"]])
+        t10 = self._new_review_task("T10 KV Cache 加速", links=[p4["id"]])
+        t11 = self._new_review_task("T11 量化与吞吐基准", links=[p4["id"]], depends_on=[t10["id"]])
+
+        # 晚修订阶段 4 与 T11 / T3，确保正序不受 updated DESC 干扰
+        self.call("plan", "revise", p4["id"], "--rev", str(p4["rev"]), data={"body": "## 阶段 4\n- KV Cache + INT4 量化"})
+        self.call("task", "advance", t11["id"], "--rev", str(t11["rev"]), "--decision", "晚更新 T11")
+        self.call("task", "advance", t3["id"], "--rev", str(t3["rev"]), "--decision", "晚更新 T3")
+
+        with patch.object(wf_ui, "run_wf", wraps=wf_ui.run_wf) as spy:
+            st_ov, _, body_ov = self._http("GET", "/api/overview?work=demo")
+            self.assertLessEqual(spy.call_count, 3)
+        self.assertEqual(st_ov, 200, body_ov)
+        ov = json.loads(body_ov)
+
+        # 1) plans 按 created 正序：阶段 1 → 阶段 2 → 阶段 3 → 阶段 4
+        self.assertEqual([p["id"] for p in ov["plans"]], [p1["id"], p2["id"], p3["id"], p4["id"]])
+        self.assertEqual(
+            ov["plans"][0]["dag_progress"],
+            {
+                "total": 5, "done": 1, "ready": 1, "blocked": 3, "stalled": 0,
+                "current": {"id": t2["id"], "title": "T2 吃透 Causal Self-Attention"},
+            },
+        )
+        self.assertEqual(ov["plans"][1]["dag_progress"]["total"], 2)
+        self.assertEqual(ov["plans"][2]["dag_progress"]["total"], 2)
+        self.assertEqual(ov["plans"][3]["dag_progress"]["total"], 2)
+
+        # 2) attention 仅包含真异常，不混入 draft_plans
+        self.assertEqual(ov["attention"], {"stalled_tasks": [], "pending_signoff": []})
+
+        # 3) DAG 队列严格正序，且带 plan_ids（无独立任务）
+        self.assertEqual([t["id"] for t in ov["dag"]["ready_tasks"]], [t2["id"]])
+        self.assertEqual(ov["dag"]["ready_tasks"][0]["plan_ids"], [p1["id"]])
+        self.assertEqual(
+            [t["id"] for t in ov["dag"]["blocked_tasks"]],
+            [t3["id"], t4["id"], t5["id"], t6["id"], t7["id"], t8["id"], t9["id"], t10["id"], t11["id"]],
+        )
+        self.assertTrue(all(t.get("plan_ids") for t in ov["dag"]["blocked_tasks"]))
+        self.assertEqual([t["id"] for t in ov["done_tasks"]], [t1["id"]])
+
+        # 4) Plan 抽屉详情返回完整进度链（含 DONE，严格 T1 → T5 正序）
+        st_p1, _, body_p1 = self._http("GET", f"/api/record?work=demo&kind=plan&id={p1['id']}")
+        self.assertEqual(st_p1, 200, body_p1)
+        p1_nodes = json.loads(body_p1)["record"]["dag_summary"]["nodes"]
+        self.assertEqual([n["id"] for n in p1_nodes], [t1["id"], t2["id"], t3["id"], t4["id"], t5["id"]])
+        self.assertEqual([n["dag_state"] for n in p1_nodes], ["done", "ready", "blocked", "blocked", "blocked"])
 
     def test_task_check_and_controlled_signoff_api(self):
         auth_headers = {"X-WF-Token": self.token, "Origin": self.base_url}

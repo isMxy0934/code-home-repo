@@ -1,4 +1,5 @@
 """极薄 Task DAG 校验、依赖门禁与队列/急刹信号派生（纯标准库，微内核不可绕过不变量）。"""
+import heapq
 import re
 
 from . import registry
@@ -237,15 +238,84 @@ def _classify_task(store, task, rev_adj, active_ids, *, work=None):
     return ev, stalls, impacted
 
 
+def _task_sort_key(task):
+    return (task.get("created") or "", task.get("id") or "")
+
+
+def _topo_sort_tasks(tasks):
+    """按 DAG 拓扑序（上游前置在前、下游依赖在后）排序；平局按 (created, id) 升序，环/孤立兜底升序追加。"""
+    if len(tasks) <= 1:
+        return list(tasks)
+    by_id = {task["id"]: task for task in tasks}
+    in_degree = {tid: 0 for tid in by_id}
+    children = {tid: [] for tid in by_id}
+    for tid, task in by_id.items():
+        seen_ups = set()
+        for dep_id in (task.get("depends_on") or ()):
+            if dep_id in by_id and dep_id != tid and dep_id not in seen_ups:
+                seen_ups.add(dep_id)
+                in_degree[tid] += 1
+                children[dep_id].append(tid)
+    heap = [(_task_sort_key(by_id[tid]), tid) for tid, deg in in_degree.items() if deg == 0]
+    heapq.heapify(heap)
+    ordered = []
+    visited = set()
+    while heap:
+        _, tid = heapq.heappop(heap)
+        if tid in visited:
+            continue
+        visited.add(tid)
+        ordered.append(by_id[tid])
+        for child_id in children[tid]:
+            in_degree[child_id] -= 1
+            if in_degree[child_id] == 0:
+                heapq.heappush(heap, (_task_sort_key(by_id[child_id]), child_id))
+    if len(ordered) < len(by_id):
+        rest = [by_id[tid] for tid in by_id if tid not in visited]
+        rest.sort(key=_task_sort_key)
+        ordered.extend(rest)
+    return ordered
+
+
 def _partition_dag(store, tasks, *, work=None, include_nodes=False):
+    ordered = _topo_sort_tasks(tasks)
     rev_adj, active_ids = _reverse_active_graph(store)
     done = cancelled = 0
     ready_tasks, blocked_tasks, stalled_tasks, nodes = [], [], [], []
-    for task in tasks:
+    plan_progress = {}
+    for task in ordered:
         ev, stalls, impacted = _classify_task(store, task, rev_adj, active_ids, work=work)
-        base = dict(id=task["id"], title=task["title"], status=task["status"])
+        status = task["status"]
+        if status == "done":
+            dag_state = "done"
+        elif status == "cancelled":
+            dag_state = "cancelled"
+        elif stalls:
+            dag_state = "stalled"
+        elif not ev["ready"]:
+            dag_state = "blocked"
+        else:
+            dag_state = "ready"
+        plan_ids = _linked_plan_ids(task)
+        for pid in plan_ids:
+            prog = plan_progress.get(pid)
+            if prog is None:
+                prog = dict(total=0, done=0, ready=0, blocked=0, stalled=0, current=None)
+                plan_progress[pid] = prog
+            prog["total"] += 1
+            if dag_state == "done":
+                prog["done"] += 1
+            elif dag_state == "stalled":
+                prog["stalled"] += 1
+            elif dag_state == "blocked":
+                prog["blocked"] += 1
+            elif dag_state == "ready":
+                prog["ready"] += 1
+                if prog["current"] is None:
+                    prog["current"] = dict(id=task["id"], title=task["title"])
+        base = dict(id=task["id"], title=task["title"], status=status)
         if include_nodes:
-            node = dict(base)
+            node = dict(base, dag_state=dag_state)
             if ev["depends_on"]:
                 node["depends_on"] = ev["depends_on"]
             if ev["blocked_by"]:
@@ -259,35 +329,49 @@ def _partition_dag(store, tasks, *, work=None, include_nodes=False):
                 if task.get("blocker"):
                     node["blocker"] = task["blocker"]
             nodes.append(node)
-        if task["status"] == "done":
+        if status == "done":
             done += 1
             continue
-        if task["status"] == "cancelled":
+        if status == "cancelled":
             cancelled += 1
             continue
         if stalls:
             stalled_tasks.append(dict(base, stall_reasons=stalls, blocker=task.get("blocker") or None,
                                       impacted_downstream_count=impacted))
         if not ev["ready"]:
-            blocked_tasks.append(dict(base, depends_on=ev["depends_on"], blocked_by=ev["blocked_by"]))
+            entry = dict(base, depends_on=ev["depends_on"], blocked_by=ev["blocked_by"])
+            if plan_ids:
+                entry["plan_ids"] = plan_ids
+            blocked_tasks.append(entry)
         elif not stalls:
-            ready_tasks.append(dict(base, depends_on=ev["depends_on"]) if ev["depends_on"] else base)
+            entry = dict(base, depends_on=ev["depends_on"]) if ev["depends_on"] else dict(base)
+            if plan_ids:
+                entry["plan_ids"] = plan_ids
+            ready_tasks.append(entry)
     return dict(
-        total=len(tasks), done=done, cancelled=cancelled,
+        total=len(ordered), done=done, cancelled=cancelled,
         ready_tasks=ready_tasks, blocked_tasks=blocked_tasks,
         stalled_tasks=stalled_tasks, nodes=nodes,
+        plan_progress=plan_progress,
     )
 
 
-def summarize_dag(store, tasks, *, work=None):
-    """生成 dashboard 顶层 dag 队列与急刹汇总。"""
+def summarize_dag_with_plans(store, tasks, *, work=None):
+    """一次遍历同时生成 dashboard 顶层 dag 队列与各 Plan 的轻量 dag_progress。"""
     part = _partition_dag(store, tasks, work=work, include_nodes=False)
-    return dict(
+    dag_out = dict(
         ready_tasks=part["ready_tasks"],
         blocked_tasks=part["blocked_tasks"],
         stalled_tasks=part["stalled_tasks"],
         escalation_needed=bool(part["stalled_tasks"]),
     )
+    return dag_out, part["plan_progress"]
+
+
+def summarize_dag(store, tasks, *, work=None):
+    """生成 dashboard 顶层 dag 队列与急刹汇总。"""
+    dag_out, _ = summarize_dag_with_plans(store, tasks, work=work)
+    return dag_out
 
 
 def summarize_plan_dag(store, tasks, *, work=None):

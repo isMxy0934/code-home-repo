@@ -629,6 +629,95 @@ class TaskDagTests(CLI):
             done_gt2 = self.call("--work", "study-dag", "task", "complete", gt2["id"], "--rev", str(gt2["rev"]), "--conclusion", "T2 完成")
             self.assertEqual(done_gt2["status"], "done")
 
+    def test_dag_topological_ascending_order_and_plan_progress_summary(self):
+        """V2.2 回归：summarize_dag / summarize_plan_dag 严格按 DAG 拓扑正序输出，dashboard 零 N+1 透出 plan.dag_progress 与 created。"""
+        p1 = self.call("plan", "create", "--repo", "backend", "--title", "阶段 1：核心底座",
+                       data={"body": "## 阶段 1\n- T1..T5"})
+        self.call("plan", "confirm", p1["id"], "--rev", str(p1["rev"]))
+        p2 = self.call("plan", "create", "--repo", "backend", "--title", "阶段 2：预训练微调",
+                       data={"body": "## 阶段 2\n- T6..T8"})
+        p3 = self.call("plan", "create", "--repo", "backend", "--title", "阶段 3：对齐评测",
+                       data={"body": "## 阶段 3\n- T9..T11"})
+
+        def mk_task(title, plan_id, dep=None):
+            argv = ["task", "create", "--repo", "backend", "--type", "review",
+                    "--title", title, "--acceptance", f"完成 {title}", "--link", plan_id]
+            if dep:
+                argv.extend(["--depends-on", dep])
+            return self.call(*argv)
+
+        t1 = mk_task("T1 分词与词表", p1["id"])
+        t2 = mk_task("T2 吃透 Causal Self-Attention", p1["id"], t1["id"])
+        t3 = mk_task("T3 Transformer Block", p1["id"], t2["id"])
+        t4 = mk_task("T4 完整前向与采样", p1["id"], t3["id"])
+        t5 = mk_task("T5 训练循环与验收", p1["id"], t4["id"])
+        self.call("task", "complete", t1["id"], "--rev", str(t1["rev"]), "--conclusion", "T1 已完成")
+
+        t6 = mk_task("T6 数据管线", p2["id"])
+        t7 = mk_task("T7 分布式训练", p2["id"], t6["id"])
+        t8 = mk_task("T8 监控收敛", p2["id"], t7["id"])
+
+        t9 = mk_task("T9 SFT 指令微调", p3["id"])
+        t10 = mk_task("T10 偏好对齐", p3["id"], t9["id"])
+        t11 = mk_task("T11 综合基准评测", p3["id"], t10["id"])
+
+        # 刻意最后更新较晚节点（T11 / T5 / T3），验证输出绝不因 updated DESC 倒序
+        self.call("task", "advance", t3["id"], "--rev", str(t3["rev"]), "--decision", "晚更新 T3")
+        self.call("task", "advance", t5["id"], "--rev", str(t5["rev"]), "--decision", "晚更新 T5")
+        self.call("task", "advance", t11["id"], "--rev", str(t11["rev"]), "--decision", "晚更新 T11")
+
+        # 1) plan show.dag_summary.nodes 严格按 T1 → T2 → T3 → T4 → T5 正序，含 dag_state
+        p1_show = self.call("plan", "show", p1["id"])
+        ds1 = p1_show["dag_summary"]
+        self.assertEqual([n["id"] for n in ds1["nodes"]], [t1["id"], t2["id"], t3["id"], t4["id"], t5["id"]])
+        self.assertEqual([n["dag_state"] for n in ds1["nodes"]], ["done", "ready", "blocked", "blocked", "blocked"])
+        self.assertEqual(ds1["ready"], [t2["id"]])
+        self.assertEqual(ds1["blocked"], [t3["id"], t4["id"], t5["id"]])
+
+        # 2) dashboard.dag 严格拓扑正序 + plan_ids，且 dashboard.plan.items 附带 created 与 dag_progress
+        dash = self.call("dashboard")
+        self.assertEqual([x["id"] for x in dash["dag"]["ready_tasks"]], [t2["id"]])
+        self.assertEqual(dash["dag"]["ready_tasks"][0]["plan_ids"], [p1["id"]])
+        self.assertEqual(
+            [x["id"] for x in dash["dag"]["blocked_tasks"]],
+            [t3["id"], t4["id"], t5["id"], t6["id"], t7["id"], t8["id"], t9["id"], t10["id"], t11["id"]],
+        )
+        self.assertEqual(dash["dag"]["blocked_tasks"][0]["plan_ids"], [p1["id"]])
+
+        plans_by_id = {p["id"]: p for p in dash["plan"]["items"]}
+        self.assertTrue(plans_by_id[p1["id"]].get("created"))
+        self.assertEqual(
+            plans_by_id[p1["id"]]["dag_progress"],
+            {
+                "total": 5, "done": 1, "ready": 1, "blocked": 3, "stalled": 0,
+                "current": {"id": t2["id"], "title": "T2 吃透 Causal Self-Attention"},
+            },
+        )
+        self.assertEqual(
+            plans_by_id[p2["id"]]["dag_progress"],
+            {"total": 3, "done": 0, "ready": 0, "blocked": 3, "stalled": 0, "current": None},
+        )
+        self.assertEqual(
+            plans_by_id[p3["id"]]["dag_progress"],
+            {"total": 3, "done": 0, "ready": 0, "blocked": 3, "stalled": 0, "current": None},
+        )
+
+        # 3) 即使下游子任务先于上游父任务创建（child.created < parent.created），拓扑序仍保证上游在前
+        p_inv = self.call("plan", "create", "--repo", "backend", "--title", "逆序创建依赖测试",
+                          data={"body": "## 测试"})
+        self.call("plan", "confirm", p_inv["id"], "--rev", str(p_inv["rev"]))
+        t_child = mk_task("下游先创建", p_inv["id"])
+        t_parent = mk_task("上游后创建", p_inv["id"])
+        self.call("task", "link", t_child["id"], "--rev", str(t_child["rev"]), "--depends-on", t_parent["id"])
+        inv_nodes = self.call("plan", "show", p_inv["id"])["dag_summary"]["nodes"]
+        self.assertEqual([n["id"] for n in inv_nodes], [t_parent["id"], t_child["id"]])
+        self.assertEqual([n["dag_state"] for n in inv_nodes], ["ready", "blocked"])
+
+        # 4) 盲审视图零泄漏
+        p1_rev = self.call("plan", "show", p1["id"], "--view", "review")
+        for forbidden in ("dag_summary", "dag_progress", "dag_state"):
+            self.assertNotIn(forbidden, p1_rev)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""WorkHub Cockpit 本地驾驶舱 UI V2.1（纯 Python 标准库，浅色高质感，零外部依赖，全链路经 ./wf 执行）。"""
+"""WorkHub Cockpit 本地驾驶舱 UI V2.2（纯 Python 标准库，浅色高质感，零外部依赖，全链路经 ./wf 执行）。"""
 import argparse
 import hmac
 import html
@@ -175,7 +175,9 @@ def _enrich_plan_dag_summary(raw_dag):
         if not isinstance(raw, dict) or not raw.get("id"):
             continue
         nid, status = raw["id"], raw.get("status") or ""
-        if status in ("done", "cancelled"):
+        if raw.get("dag_state") in ("done", "cancelled", "stalled", "blocked", "ready"):
+            dag_state = raw["dag_state"]
+        elif status in ("done", "cancelled"):
             dag_state = status
         elif nid in stalled_set:
             dag_state = "stalled"
@@ -215,12 +217,19 @@ def _normalize_loopback_host(host):
     return "127.0.0.1" if cleaned.lower() == "localhost" else cleaned
 
 
+def _asc_time_key(item):
+    if not isinstance(item, dict):
+        return ("", "")
+    return (item.get("created") or item.get("updated") or "", item.get("id") or "")
+
+
 def _fetch_active_plans(repo_root, dash):
     """按活跃状态拉取全部 draft/confirmed 方案，不让已归档方案占用分页配额。"""
     plan_block = dash.get("plan") or {}
     dash_items = list(plan_block.get("items") or ())
     if int(plan_block.get("count") or len(dash_items)) <= len(dash_items):
         return dash_items
+    dash_by_id = {p["id"]: p for p in dash_items if isinstance(p, dict) and p.get("id")}
     merged, seen = [], set()
     for status in ("draft", "confirmed"):
         prc, penv = run_wf(repo_root, ["--work", dash["work"], "plan", "list", "--status", status, "--limit", "100"])
@@ -229,9 +238,10 @@ def _fetch_active_plans(repo_root, dash):
         for item in ((penv.get("result") or {}).get("items") or ()):
             if isinstance(item, dict) and item.get("id") and item["id"] not in seen:
                 seen.add(item["id"])
+                prev = dash_by_id.get(item["id"])
+                if prev and prev.get("dag_progress") and "dag_progress" not in item:
+                    item = dict(item, dag_progress=prev["dag_progress"])
                 merged.append(item)
-    merged.sort(key=lambda x: x["id"])
-    merged.sort(key=lambda x: x.get("updated") or "", reverse=True)
     return merged
 
 
@@ -271,12 +281,10 @@ def build_overview(repo_root, work):
     ready_tasks = dag.get("ready_tasks") or []
     stalled_tasks = dag.get("stalled_tasks") or []
     raw_plans = _fetch_active_plans(repo_root, dash)
-    draft_plans = [
-        {"id": p["id"], "rev": p.get("rev"), "title": p.get("title", "")}
-        for p in raw_plans if p.get("status") == "draft"
-    ]
-    drc, done_env = run_wf(repo_root, ["--work", work, "task", "list", "--status", "done", "--limit", "10"])
+    raw_plans.sort(key=_asc_time_key)
+    drc, done_env = run_wf(repo_root, ["--work", work, "task", "list", "--status", "done", "--limit", "50"])
     done_tasks = ((done_env.get("result") or {}).get("items") or []) if (drc == 0 and done_env.get("ok")) else []
+    done_tasks.sort(key=_asc_time_key)
     return HTTPStatus.OK, {
         "ok": True,
         "work": work,
@@ -293,7 +301,6 @@ def build_overview(repo_root, work):
         "attention": {
             "stalled_tasks": stalled_tasks,
             "pending_signoff": _derive_pending_signoff(dash, ready_tasks),
-            "draft_plans": draft_plans,
         },
         "plans": raw_plans,
         "done_tasks": done_tasks,

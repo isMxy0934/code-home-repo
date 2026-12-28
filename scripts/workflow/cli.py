@@ -370,7 +370,12 @@ def query(store, ws, a):
             if name not in wf.entities:
                 continue
             raw_rows = [registry.apply_view(x, store.work) for x in store.find(name) if x["status"] not in CLOSED | {"reference", "deferred"}]
-            rows = [brief(x) for x in raw_rows]
+            rows = []
+            for x in raw_rows:
+                row = brief(x)
+                if name == "plan" and x.get("created"):
+                    row["created"] = x["created"]
+                rows.append(row)
             result[name] = dict(count=len(rows), items=rows[:20])
             for row in rows:
                 age = _age_days(row.get("updated"), ref)
@@ -384,7 +389,13 @@ def query(store, ws, a):
             ).fetchone()[0]
         if "task" in wf.entities:
             all_tasks = [registry.apply_view(x, store.work) for x in store.find("task")]
-            result["dag"] = dag.summarize_dag(store, all_tasks, work=store.work)
+            dag_out, plan_progress = dag.summarize_dag_with_plans(store, all_tasks, work=store.work)
+            result["dag"] = dag_out
+            if "plan" in result:
+                for p in result["plan"]["items"]:
+                    prog = plan_progress.get(p["id"])
+                    if prog:
+                        p["dag_progress"] = prog
         return result
     if action == "list" or kind == "search":
         require(0 < a.limit <= 100 and 0 <= a.offset < 2**63, "分页范围无效。")
@@ -417,6 +428,8 @@ def query(store, ws, a):
         items = []
         for x in rows[:a.limit]:
             item = context_view.brief_with_match(x, store.work)
+            if kind in ("plan", "task") and x.get("created"):
+                item["created"] = x["created"]
             if kind == "feedback":
                 item["links"] = list(x.get("links") or ())
                 item["body"] = x.get("body", "")
