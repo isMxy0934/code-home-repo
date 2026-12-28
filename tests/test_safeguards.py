@@ -389,6 +389,83 @@ echo '{{"pytest":2}}' >> "$HOME_TEST_RESULTS"
         git(self.repo, "push", "-q", "origin", "main")
         self.command(self.scripts / "gate.py", "check", "api", self.tree, ok=False, **check_env2)
 
+    def test_remote_git_env_clears_devnull_while_local_git_keeps_isolation(self):
+        from unittest.mock import patch
+        if str(ROOT / "scripts") not in sys.path:
+            sys.path.insert(0, str(ROOT / "scripts"))
+        import gate as gate_mod
+
+        # 1. 单元测试：gate._remote_git_env 清理 /dev/null 与 NOSYSTEM=1，保留自定义配置路径；_local_git_env 保持严格隔离
+        with patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}, clear=False):
+            rem_env = gate_mod._remote_git_env()
+            loc_env = gate_mod._local_git_env()
+        self.assertEqual(rem_env["GIT_TERMINAL_PROMPT"], "0")
+        self.assertNotIn("GIT_CONFIG_GLOBAL", rem_env)
+        self.assertNotIn("GIT_CONFIG_NOSYSTEM", rem_env)
+        self.assertEqual(loc_env["GIT_CONFIG_GLOBAL"], "/dev/null")
+        self.assertEqual(loc_env["GIT_CONFIG_NOSYSTEM"], "1")
+
+        custom_cfg = self.base / "custom.gitconfig"
+        with patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(custom_cfg), "GIT_CONFIG_NOSYSTEM": "0"}, clear=False):
+            rem_custom = gate_mod._remote_git_env()
+            loc_custom = gate_mod._local_git_env()
+        self.assertEqual(rem_custom.get("GIT_CONFIG_GLOBAL"), str(custom_cfg))
+        self.assertEqual(rem_custom.get("GIT_CONFIG_NOSYSTEM"), "0")
+        self.assertEqual(loc_custom["GIT_CONFIG_GLOBAL"], "/dev/null")
+        self.assertEqual(loc_custom["GIT_CONFIG_NOSYSTEM"], "1")
+
+        # 2. 确定性离线端到端回归：利用 insteadOf 验证 worktree.sh(remote=True) 与 gate.py push 在父环境带 /dev/null 时仍放行全局配置
+        alias_url = "https://offline-cred-check.invalid/demo.git"
+        git(self.repo, "remote", "set-url", "origin", alias_url)
+        self.entry["remote"] = alias_url
+        self.save()
+
+        fake_home = self.base / "fake-home"
+        fake_xdg = fake_home / ".config"
+        fake_xdg.mkdir(parents=True)
+        instead_cfg = f'[url "{self.remote}"]\n\tinsteadOf = {alias_url}\n'
+        write(fake_home / ".gitconfig", instead_cfg)
+
+        # worktree.sh add 在父环境含 GIT_CONFIG_GLOBAL=/dev/null 与 GIT_CONFIG_NOSYSTEM=1 时，远端 ls-remote/fetch 清理之并读取 ~/.gitconfig 成功
+        self.command(
+            self.scripts / "worktree.sh", "add", "api", "feat-remote-env",
+            HOME=str(fake_home), XDG_CONFIG_HOME=str(fake_xdg),
+            GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
+        )
+        self.assertTrue((self.base / "work trees/demo/feat-remote-env").is_dir())
+
+        # worktree.sh add 对显式传入的自定义 GIT_CONFIG_GLOBAL 文件路径不予清理
+        empty_home = self.base / "empty-home"
+        empty_xdg = empty_home / ".config"
+        empty_xdg.mkdir(parents=True)
+        write(custom_cfg, instead_cfg)
+        self.command(
+            self.scripts / "worktree.sh", "add", "api", "feat-custom-cfg",
+            HOME=str(empty_home), XDG_CONFIG_HOME=str(empty_xdg),
+            GIT_CONFIG_GLOBAL=str(custom_cfg),
+        )
+        self.assertTrue((self.base / "work trees/demo/feat-custom-cfg").is_dir())
+
+        # worktree.sh 本地子命令（remote=False）仍强制 GIT_CONFIG_GLOBAL=/dev/null，不受损坏的全局配置影响
+        broken_cfg = self.base / "broken.gitconfig"
+        write(broken_cfg, "[broken\n")
+        self.command(self.scripts / "worktree.sh", "list", "api", GIT_CONFIG_GLOBAL=str(broken_cfg))
+
+        # gate.py run + push 在父环境带 GIT_CONFIG_GLOBAL=/dev/null 时，本地 snapshot 隔离且远端 push 读取 ~/.gitconfig 成功
+        self.command(
+            self.scripts / "gate.py", "run", "api", self.tree,
+            force_subprocess=True,
+            HOME=str(fake_home), XDG_CONFIG_HOME=str(fake_xdg),
+            GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
+        )
+        self.command(
+            self.scripts / "gate.py", "push", "api", self.tree,
+            force_subprocess=True,
+            HOME=str(fake_home), XDG_CONFIG_HOME=str(fake_xdg),
+            GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
+        )
+        self.assertEqual(git(self.remote, "rev-parse", "topic"), git(self.tree, "rev-parse", "HEAD"))
+
 
 class Doctor(Sandbox):
     def setUp(self):

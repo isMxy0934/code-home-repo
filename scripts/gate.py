@@ -23,6 +23,15 @@ def _local_git_env():
     return dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
 
 
+def _remote_git_env():
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    if env.get("GIT_CONFIG_GLOBAL") == "/dev/null":
+        env.pop("GIT_CONFIG_GLOBAL", None)
+    if env.get("GIT_CONFIG_NOSYSTEM") == "1":
+        env.pop("GIT_CONFIG_NOSYSTEM", None)
+    return env
+
+
 def git(tree, *args):
     return subprocess.check_output(
         ["git", "--no-optional-locks", "-C", tree, *args],
@@ -290,7 +299,7 @@ def _resolve_remote_head(repo, tree, target_branch):
     expected_ref = "refs/heads/" + target_branch
     proc = subprocess.run(
         ["git", "--no-optional-locks", "-C", tree, "ls-remote", "--heads", "origin", expected_ref],
-        capture_output=True, text=True, env=dict(os.environ, GIT_TERMINAL_PROMPT="0"),
+        capture_output=True, text=True, env=_remote_git_env(),
     )
     if proc.returncode != 0:
         raise ValueError(f"无法查询 origin/{target_branch}，请检查远端连接")
@@ -493,7 +502,7 @@ def main():
             if args.action == "land":
                 push_cmd.append(f"--force-with-lease=refs/heads/{target_branch}:{remote_sha}")
             push_cmd.extend(["origin", state["sha"] + ":refs/heads/" + target_branch])
-            subprocess.run(push_cmd, env=dict(os.environ, GIT_TERMINAL_PROMPT="0"), check=True)
+            subprocess.run(push_cmd, env=_remote_git_env(), check=True)
             if args.action == "land":
                 subprocess.run(
                     ["git", "--no-optional-locks", "-C", tree, "update-ref",

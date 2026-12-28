@@ -1290,6 +1290,47 @@ class LocalMcpServerTests(unittest.TestCase):
         self.assertFalse(err, done)
         self.assertEqual(done["result"]["status"], "done")
 
+    def test_clean_subprocess_env_preserves_remote_git_auth_and_strips_secrets(self):
+        from unittest.mock import patch
+        from workflow.mcp_tools import _clean_subprocess_env
+
+        fake_env = {
+            "PATH": "/usr/bin:/bin",
+            "HOME": "/tmp/fake-home",
+            "SSH_AUTH_SOCK": "/tmp/ssh-agent.sock",
+            "GH_CONFIG_DIR": "/tmp/gh-config",
+            "XDG_CONFIG_HOME": "/tmp/xdg-config",
+            "HTTP_PROXY": "http://proxy.local:8080",
+            "HTTPS_PROXY": "http://proxy.local:8443",
+            "ALL_PROXY": "socks5://proxy.local:1080",
+            "NO_PROXY": "localhost,127.0.0.1",
+            "http_proxy": "http://proxy.local:8080",
+            "https_proxy": "http://proxy.local:8443",
+            "all_proxy": "socks5://proxy.local:1080",
+            "no_proxy": "localhost",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "WF_WORK": "unexpected",
+            "WF_TASK": "TASK-123456789abc",
+            "OPENAI_API_KEY": "sk-dummy-value",
+            "GITHUB_TOKEN": "ghp_dummy_value",
+            "AWS_SECRET_ACCESS_KEY": "dummy-secret",
+        }
+        with patch.dict(os.environ, fake_env, clear=True):
+            cleaned = _clean_subprocess_env(self.root)
+
+        self.assertNotIn("GIT_CONFIG_GLOBAL", cleaned)
+        self.assertEqual(cleaned["WF_HOME_ROOT"], str(self.root))
+        self.assertEqual(cleaned["PYTHONNOUSERSITE"], "1")
+        self.assertEqual(cleaned["PYTHONDONTWRITEBYTECODE"], "1")
+        for key in (
+            "SSH_AUTH_SOCK", "GH_CONFIG_DIR", "XDG_CONFIG_HOME",
+            "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+            "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+        ):
+            self.assertEqual(cleaned.get(key), fake_env[key], key)
+        for stripped in ("WF_WORK", "WF_TASK", "OPENAI_API_KEY", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY"):
+            self.assertNotIn(stripped, cleaned, stripped)
+
 
 if __name__ == "__main__":
     unittest.main()

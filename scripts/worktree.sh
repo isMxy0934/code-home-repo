@@ -119,6 +119,10 @@ def run_git(repo_path: Path, git_args: list[str], capture: bool = False, *, remo
     env = dict(os.environ)
     if remote:
         env["GIT_TERMINAL_PROMPT"] = "0"
+        if env.get("GIT_CONFIG_GLOBAL") == "/dev/null":
+            env.pop("GIT_CONFIG_GLOBAL", None)
+        if env.get("GIT_CONFIG_NOSYSTEM") == "1":
+            env.pop("GIT_CONFIG_NOSYSTEM", None)
     else:
         env["GIT_CONFIG_GLOBAL"] = "/dev/null"
     return subprocess.run(

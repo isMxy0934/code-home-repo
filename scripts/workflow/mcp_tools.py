@@ -68,6 +68,9 @@ REVIEW_INSTRUCTIONS = (
 _ENV_KEEP_KEYS = (
     "PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE",
     "TMPDIR", "TEMP", "TMP", "SHELL", "TERM",
+    "SSH_AUTH_SOCK", "GH_CONFIG_DIR", "XDG_CONFIG_HOME",
+    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+    "http_proxy", "https_proxy", "all_proxy", "no_proxy",
 )
 
 
@@ -368,7 +371,6 @@ def _clean_subprocess_env(root_path):
     env = {k: os.environ[k] for k in _ENV_KEEP_KEYS if k in os.environ}
     env["PYTHONNOUSERSITE"] = "1"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
-    env["GIT_CONFIG_GLOBAL"] = "/dev/null"
     # 明确清理外部可能残留的 WF_* 变量，避免意外影响目标 Work 或 Task
     for k in list(env):
         if k.startswith("WF_"):
