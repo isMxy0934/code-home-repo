@@ -1,6 +1,6 @@
 ---
 name: wf-deploy
-description: "按当前 Work 的工具路由查询 CI 构建与部署流水线状态及 Job URL，按需排查失败原因。用于推送后查 CI、诊断构建失败或确认部署进度。"
+description: "CI 与部署查询：按当前 Work 工具路由查询 CI 构建与部署流水线状态及 Job URL，按需排查失败原因。用于推送后查 CI、诊断构建失败或确认部署进度。"
 ---
 
 # CI 构建与部署流水线检查（`wf-deploy`）
@@ -10,8 +10,7 @@ description: "按当前 Work 的工具路由查询 CI 构建与部署流水线�
 
 ## 执行步骤
 
-1. **确认 Push 前门禁与目标仓库标识**
-   - 推送前先确认改动已通过 **`wf-test`** 门禁校验。
+1. **确认目标仓库标识与 CI 路由**
    - 从 `./wf repo resolve <alias>` 的 `remote` 字段或目标 worktree 的 `git remote get-url origin` 获取仓库远端标识，并核对 `./wf work rules` 中声明的 CI/托管平台查询方式。
 
 2. **查询构建与部署状态**
@@ -21,9 +20,9 @@ description: "按当前 Work 的工具路由查询 CI 构建与部署流水线�
 
 3. **失败排查、日志留证与修复**
    - 若存在失败 job，按 `./wf work rules` 指定的 CI API、CLI 或已授权浏览器能力打开对应 Job URL 获取失败单测与步骤日志，定位根因。
-   - 只报告所核实的失败阶段、计数与受测版本。如需记录，通过 `./wf verify record` 留分类摘要。不要保存原始 CI 日志或截图。
-   - 仅在授权修复时修改对应 worktree，推送还需已有推送授权并通过 **`wf-test`** 门禁。
+   - 只报告所核实的失败阶段、计数与受测版本。如需记录，通过 `./wf verify record` 留脱敏分类摘要（遵循 `AGENTS.md` 脱敏红线）。
+   - 仅在授权修复时修改对应 worktree，推送须具备推送授权并通过 **`wf-test`** 门禁。
 
 4. **后续衔接（按需）**
-   - 部署完成后，按需触发 `wf-verify-remote` 做远程验收，或触发 `wf-inspect` 对本次部署的环境做发布后日志巡检。
+   - 部署完成后，按需触发 `wf-verify` 做远端环境验收，或触发 `wf-inspect` 对本次部署的环境做发布后日志巡检。
    - 若用户要求任务收尾，将 PR、提交与部署结果交给 `wf-finish`（本地工作树清理交由 `wf-cleanup`）。

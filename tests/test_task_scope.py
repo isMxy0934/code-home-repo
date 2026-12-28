@@ -21,6 +21,7 @@ class TaskScope(CLI):
         self.assertTrue(self.call("task", "check", uid)["ready"])
 
     def test_incremental_evidence_and_signoff(self):
+        self.enable_human_signoff()
         a, b = self.case(), self.case()
         uid = self.gated_task(a)
         args = ("verify", "record", "--task", uid, "--case")
@@ -35,20 +36,18 @@ class TaskScope(CLI):
         self.call("task", "link", uid, "--link", b, "--rev", 3)
         pending = self.call(*check, code=4)
         self.assertEqual(pending["evidence"], {a: first["id"]})
-        self.assertCountEqual(pending["gaps"], [b + ":missing_evidence", "missing_code_review"])
+        self.assertCountEqual(pending["gaps"], [b + ":missing_evidence"])
         self.call(*args, b, data={"samples": {b: SAMPLE}})
-        self.call("task", "advance", uid, "--rev", 4, *self.review_flags(uid, reviewer="host:scope-b"))
         self.assertNotEqual(self.call(*check, code=4)["review_digest"], review)
         cid = b.split("@")[0]
         self.call("case", "revise", cid, "--rev", 2, data={"body": "新版"})
         self.call("case", "publish", cid, "--rev", 3)
         advance = ("task", "advance", uid)
-        self.call(*advance, "--rev", 5, "--case", a, "--case", cid + "@2")
-        self.assertCountEqual(self.call(*check, code=4)["gaps"], [cid + "@2:missing_evidence", "missing_code_review"])
-        self.call(*advance, "--rev", 6, "--case", a)
-        self.call("task", "advance", uid, "--rev", 7, *self.review_flags(uid, reviewer="host:scope-a"))
+        self.call(*advance, "--rev", 4, "--case", a, "--case", cid + "@2")
+        self.assertCountEqual(self.call(*check, code=4)["gaps"], [cid + "@2:missing_evidence"])
+        self.call(*advance, "--rev", 5, "--case", a)
         self.assertNotEqual(self.call(*check, code=4)["review_digest"], review)
-        for rev, flag, value in ((8, "--acceptance", "新标准"), (9, "--env", "test"), (10, "--candidate", "other")):
+        for rev, flag, value in ((6, "--acceptance", "新标准"), (7, "--env", "test"), (8, "--candidate", "other")):
             self.call(*advance, "--rev", rev, flag, value)
             self.assertEqual(self.call(*check, code=4)["evidence"], {})
             self.call(*args, a, data={"samples": {a: SAMPLE}})

@@ -1,11 +1,11 @@
 ---
 name: wf-create-verification
-description: "创建、实跑验收并维护具体业务功能的 Verification Skill（位于 work/<Work>/env/<repo>/verification/<feature>/SKILL.md）。当新功能需可重复真实验收、Agent 多次探索相同路径、业务变更导致旧验证步骤失效或用户要求沉淀验证能力时使用。"
+description: "沉淀验证剧本：创建、实跑验收并维护具体业务功能的 Verification Skill（work/<Work>/env/<repo>/verification/<feature>/SKILL.md）。当新功能需可重复真实验收或旧步骤失效时使用。"
 ---
 
 # 创建与维护 Verification Skill（`wf-create-verification`）
 
-将业务功能的真实启动、数据准备、交互操作、断言与清理沉淀为可被零上下文 Agent 独立复用的验证剧本（Verification Skill）。仅靠阅读源码写出的 Markdown 不算完成，必须经过真实执行验证。
+将业务功能的真实启动、数据准备、交互操作、断言与清理沉淀为可被零上下文 Agent 独立复用的验证剧本（Verification Skill）。仅靠阅读源码写出的 Markdown 不算完成，必须经过真实执行验证。**轻量 `light` 改动默认跳过，仅在高频核心功能、跨仓联调或需可重复真实验收时触发。**
 
 ## 1. 先按信任倒金字塔定归属
 
@@ -27,7 +27,7 @@ description: "创建、实跑验收并维护具体业务功能的 Verification S
 - **Launch & Doctor**：精确 `./wf env start` 命令、如何复用已有实例、核对目标工作树版本/端口/依赖/认证与数据就绪。
 - **Seed**：优先复用本地初始化数据、测试 Fixture 或确定性合成数据；可重复执行、不依赖真实用户数据、明确恢复方法。
 - **Drive & Assertions**：UI 优先用路由、语义文案、可访问性角色或稳定 `data-testid`（禁坐标、易变样式、死等）；API 给出真实请求路径与判据。明确正常、边界、预期异常（如 401/409 区分意外网络错误）及副作用。关联已有固定版本 Case（如 `CASE-...@2`）时直接引用，不大段抄录。
-- **Evidence & Cleanup**：说明如何用 `./wf verify record` 记录实际覆盖项与脱敏结果（未执行不得算通过）；明确只清理本次创建的临时数据与本次启动的服务实例，失败中断也要考虑恢复。
+- **Evidence & Cleanup**：说明如何用 `./wf verify record` 记录实际覆盖项与脱敏结果（未执行不得算通过）；明确只清理本次创建的临时数据与本次启动的服务实例（失败中断也须恢复），**绝不删除已落盘的验收证据**。
 
 ## 4. 必须经过真实执行与零上下文校验
 

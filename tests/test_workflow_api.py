@@ -18,7 +18,7 @@ V1 = {
     "work": "list resolve show rules create archive restore",
     "repo": "list resolve register",
     "resource": "list resolve register",
-    "task": "list show create resolve context link advance check signoff complete deliver cancel",
+    "task": "list show create resolve context link advance check summary signoff complete deliver cancel",
     "issue": "list show history record observe decide",
     "plan": "list show create revise confirm archive",
     "case": "list show create validate revise publish suite recommend retire",
@@ -26,31 +26,36 @@ V1 = {
     "idea": "list show create promote archive",
     "verify": "list show record run compare",
     "env": "list show start stop test clear",
-    "retro": "pending reviewed remind stats",
-    "gate": "run check push",
+    "retro": "pending reviewed remind stats run-log",
+    "gate": "run check push land",
     "worktree": "list add remove prune",
     "index": "rebuild",
     "feedback": "list show record archive",
 }
 FLAGS = {
-    "init": "pack no-repo repo-path ref-path dir-path ref-dir-path worktree-dir dry-run",
+    "init": "pack no-repo repo-path ref-path dir-path ref-dir-path worktree-dir local-origin closed-loop protected-path dry-run",
     "demo": "setup dry-run",
     "resource list": "kind",
+    "work show": "with-context",
     "dashboard": "stale-days",
     "context": "task view resource topic limit tree",
     "retro stats": "days all",
+    "retro run-log": "outcome reason task mode",
     "task create": "repo title link suite type env candidate acceptance branch pr level risk",
     "gate run": "task review reviewer review-of clean",
     "gate check": "task",
     "gate push": "task",
+    "gate land": "task",
     "worktree add": "task",
     "env test": "task clean",
+    "task check": "closeout",
+    "task summary": "format",
     "task complete": "review reviewer review-of pr conclusion",
     "task deliver": "pr conclusion note",
     "task signoff": "digest",
     "task context": "branch repo query issue task pr commit",
     "task resolve": "branch repo query issue task pr commit",
-    "task advance": "stage env suite add-repo candidate decision acceptance conclusion branch blocker case pr level risk reason review reviewer review-of resolve-review tree deployed-at deploy-version deploy-source deploy-note artifact",
+    "task advance": "stage env suite add-repo title body candidate decision acceptance conclusion branch blocker case pr level risk reason review reviewer review-of resolve-review waive-review tree deployed-at deploy-version deploy-source deploy-note artifact",
     "task link": "link suite",
     "issue record": "repo title fingerprint priority link reason",
     "issue show": "recent all",
@@ -122,7 +127,6 @@ class PublicAPI(unittest.TestCase):
 
     def test_agent_instructions_only_reference_live_commands(self):
         files = [ROOT / "AGENTS.md", ROOT / "README.md", ROOT / "docs/workflow.md",
-                 ROOT / ".agents/rules/core-workflow.md",
                  *sorted((ROOT / ".agents/skills").glob("*/SKILL.md")),
                  *sorted((ROOT / "packs").glob("*/skills/*/SKILL.md")),
                  *sorted((ROOT / "work").glob("*/env/*/verification/*/SKILL.md"))]
@@ -132,7 +136,7 @@ class PublicAPI(unittest.TestCase):
             with self.subTest(file=file):
                 content = file.read_text()
                 self.assertNotRegex(content, r"work/(?:issues|verify|tasks|plans|ideas|cases)/|scripts/repos\.json")
-                for command in re.findall(r"\./wf ([a-z]+(?: [a-z]+)?)", content):
+                for command in re.findall(r"\./wf ([a-z]+(?: [a-z]+(?:-[a-z]+)*)?)", content):
                     if command.split()[0] not in single_cmds:
                         self.assertIn(command, self.commands)
                 snippets = [m.group(1) for m in re.finditer(r"`([^`\n]*\./wf\b[^`\n]*)`", content)]
@@ -173,7 +177,7 @@ class PublicAPI(unittest.TestCase):
                         group = tokens[i]
                         if group in single_cmds:
                             cmd, idx = group, i + 1
-                        elif i + 1 < len(tokens) and re.fullmatch(r"[a-z]+", tokens[i + 1]):
+                        elif i + 1 < len(tokens) and re.fullmatch(r"[a-z]+(?:-[a-z]+)*", tokens[i + 1]):
                             cmd, idx = f"{group} {tokens[i + 1]}", i + 2
                         else:
                             self.assertIn(group, self.commands, f"{file}: {snip}")

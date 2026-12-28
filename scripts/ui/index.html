@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="wf-csrf" content="{{CSRF_TOKEN}}">
+<meta name="wf-default-work" content="{{DEFAULT_WORK}}">
+<title>WorkHub Cockpit</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-left">
+        <span class="brand-mark" aria-hidden="true">W</span>
+        <span>WorkHub Cockpit</span>
+      </div>
+      <span id="healthDot" class="health-dot" title="系统健康"></span>
+    </div>
+    <nav class="nav-group" aria-label="工作空间">
+      <div class="nav-label">工作空间</div>
+      <div id="workNav"></div>
+    </nav>
+    <nav class="nav-group" aria-label="视图导航">
+      <div class="nav-label">视图</div>
+      <button type="button" class="nav-item active" data-view="all"><span>总览</span></button>
+      <button type="button" class="nav-item" data-view="plans"><span>方案</span></button>
+      <button type="button" class="nav-item" data-view="tasks"><span>任务</span></button>
+      <button type="button" class="nav-item" data-view="ideas"><span>想法</span><span id="navIdeasCount" class="pack-pill">0</span></button>
+      <button type="button" class="nav-item" data-view="issues"><span>问题</span><span id="navIssuesCount" class="pack-pill">0</span></button>
+      <button type="button" class="nav-item" data-view="feedback"><span>批注</span><span id="navFbCount" class="pack-pill">0</span></button>
+    </nav>
+    <div class="sidebar-foot">
+      <button id="openFbBtn" type="button" class="btn btn-full">+ 留批注 / 反馈</button>
+    </div>
+  </aside>
+
+  <div class="workspace">
+    <header class="topbar">
+      <div class="topbar-left">
+        <span id="workHeading" class="work-title">-</span>
+        <span id="workPack" class="pack-pill">coding</span>
+        <div id="statsStrip" class="stats-strip"></div>
+      </div>
+      <div class="topbar-right">
+        <button id="refreshBtn" type="button" class="btn">刷新</button>
+        <button id="topFbBtn" type="button" class="btn btn-primary">+ 留批注</button>
+      </div>
+    </header>
+
+    <main class="canvas">
+      <section id="secSummary">
+        <div id="summaryGrid" class="summary-grid"></div>
+      </section>
+
+      <section id="secAttention" class="hidden">
+        <div class="sec-head">
+          <span class="sec-title"><span id="attDot" class="dot dot-warn"></span><span>需要处理</span></span>
+          <span id="cntAttention" class="sec-count">0</span>
+        </div>
+        <div id="listAttention" class="surface att"></div>
+      </section>
+
+      <section id="secPlans">
+        <div class="sec-head">
+          <span class="sec-title"><span class="dot dot-done"></span><span id="secPlansTitle">正在推进 · 活跃主线方案</span></span>
+          <div class="sec-head-right">
+            <button id="btnAllPlans" type="button" class="link-quiet hidden">全部方案 →</button>
+            <span id="cntPlans" class="sec-count">0</span>
+          </div>
+        </div>
+        <div id="listPlans" class="plans-stack"></div>
+      </section>
+
+      <section id="secTasks">
+        <div class="sec-head">
+          <span class="sec-title"><span class="dot dot-ready"></span><span id="secTasksTitle">正在进行的任务</span></span>
+          <div class="sec-head-right">
+            <button id="btnAllTasks" type="button" class="link-quiet hidden">全部任务 →</button>
+            <span id="cntTasks" class="sec-count">0</span>
+          </div>
+        </div>
+        <div id="listTasks" class="surface"></div>
+      </section>
+
+      <section id="secIdeas" class="hidden">
+        <div class="sec-head">
+          <span class="sec-title"><span class="dot dot-ready"></span><span>想法池（只读）</span></span>
+          <span id="cntIdeas" class="sec-count">0</span>
+        </div>
+        <div id="listIdeas" class="surface"></div>
+      </section>
+
+      <section id="secIssues" class="hidden">
+        <div class="sec-head">
+          <span class="sec-title"><span class="dot dot-bad"></span><span>问题追踪（只读）</span></span>
+          <span id="cntIssues" class="sec-count">0</span>
+        </div>
+        <div id="listIssues" class="surface"></div>
+      </section>
+
+      <section id="secFeedback" class="hidden">
+        <div class="sec-head">
+          <span class="sec-title"><span class="dot dot-warn"></span><span>批注与反馈</span></span>
+          <div class="sec-head-right">
+            <div class="seg" role="tablist" aria-label="批注状态筛选">
+              <button id="fbFilterOpen" type="button" class="seg-btn active" role="tab" aria-selected="true">待处理</button>
+              <button id="fbFilterAll" type="button" class="seg-btn" role="tab" aria-selected="false">全部</button>
+            </div>
+            <span id="cntFeedback" class="sec-count">0</span>
+          </div>
+        </div>
+        <div id="listFeedback" class="surface"></div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<button id="selBubble" type="button" class="sel-bubble">+ 批注选区</button>
+
+<div id="drawerMask" class="drawer-mask" role="dialog" aria-modal="true" aria-label="记录详情">
+  <aside class="drawer">
+    <div class="drawer-head">
+      <div class="drawer-head-left">
+        <button id="drawerBack" type="button" class="btn btn-quiet hidden">← 返回</button>
+        <span id="drawerId" class="mono drawer-id"></span>
+        <span id="drawerStatus" class="badge b-neutral"></span>
+      </div>
+      <button id="drawerClose" type="button" class="btn btn-icon" aria-label="关闭抽屉">×</button>
+    </div>
+    <div id="drawerBody" class="drawer-body"></div>
+  </aside>
+</div>
+
+<div id="fbModalMask" class="modal-mask" role="dialog" aria-modal="true" aria-label="留批注与反馈">
+  <div class="modal">
+    <div class="modal-head">
+      <span class="modal-title">留批注 / 工作流反馈</span>
+      <button id="fbModalClose" type="button" class="btn btn-icon" aria-label="关闭弹窗">×</button>
+    </div>
+    <form id="fbForm" class="modal-form">
+      <div id="fbQuoteBox" class="fb-quote-preview hidden">
+        <div class="fb-quote-head">
+          <span>引用选区原文</span>
+          <button id="fbClearQuote" type="button" class="btn btn-sm">清除引用</button>
+        </div>
+        <div id="fbQuoteText" class="fb-quote-text"></div>
+      </div>
+      <div class="field">
+        <label for="fbTitle">标题（必填）</label>
+        <input id="fbTitle" type="text" placeholder="记录观察、批注要点或改进建议" required maxlength="256">
+      </div>
+      <div class="field">
+        <label for="fbLink">关联记录 ID（可选）</label>
+        <div id="fbLinkLocked" class="fb-link-locked hidden"></div>
+        <input id="fbLink" class="mono" type="text" placeholder="TASK-... 或 PLAN-..." maxlength="32">
+      </div>
+      <div class="field">
+        <label for="fbBody">批注说明（可选）</label>
+        <textarea id="fbBody" placeholder="补充你的具体意见，提交后 Agent 下次读取上下文即可感知" maxlength="8000"></textarea>
+      </div>
+      <div class="modal-foot">
+        <button id="fbCancelBtn" type="button" class="btn">取消</button>
+        <button type="submit" class="btn btn-primary">提交批注</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="/static/app.js" defer></script>
+</body>
+</html>

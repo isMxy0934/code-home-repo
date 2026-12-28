@@ -1,13 +1,17 @@
 """声明式领域包（packs/）与工作空间 workflow.json 加载器，及两级按需 Skills 发现。"""
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
 import re
+import subprocess
 
 from . import core, registry
 from .core import Error, fields, require, safe
 
-WORKFLOW_FIELDS = ("schema", "pack", "default_task_type", "entities", "immutable_guards", "task_types")
+WORKFLOW_FIELDS = ("schema", "pack", "description", "default_task_type", "entities", "immutable_guards", "autonomy", "task_types")
+AUTONOMY_FIELDS = ("mode", "target_branch", "protected_paths")
+AUTONOMY_MODES = frozenset(("supervised", "closed-loop"))
 TASK_TYPE_FIELDS = (
     "initial_stage", "requires_resource", "default_acceptance",
     "create_guards", "create_prepare", "complete_guards", "guard_config", "stages", "stage_aliases",
@@ -89,7 +93,7 @@ def _parse_stages(raw_stages, tname):
         stages[sname] = registry.StageSpec(
             name=sname,
             label=label,
-            next=_str_tuple(scfg.get("next", []), f"stages.{sname}.next"),
+            next=_str_tuple(scfg["next"], f"stages.{sname}.next") if "next" in scfg else None,
             human_gate=_bool_field(scfg, "human_gate", False),
             allow_complete=_bool_field(scfg, "allow_complete", False),
             enter_guards=_str_tuple(scfg.get("enter_guards", []), f"stages.{sname}.enter_guards"),
@@ -198,6 +202,81 @@ def _parse_task_type(tname, tcfg, *, base_spec=None):
     )
 
 
+def _valid_branch_ref(branch):
+    if (not isinstance(branch, str) or not branch or branch.strip() != branch
+            or branch.startswith("-") or ".." in branch or "\0" in branch
+            or any(ch.isspace() for ch in branch)):
+        return False
+    return subprocess.run(
+        ["git", "check-ref-format", "refs/heads/" + branch],
+        capture_output=True,
+        env=dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1"),
+    ).returncode == 0
+
+
+def parse_autonomy(raw):
+    require(isinstance(raw, dict), "autonomy 必须是对象。", "INVALID_DATA")
+    extra = sorted(set(raw) - set(AUTONOMY_FIELDS))
+    require(not extra, f"autonomy 包含未允许的字段：{', '.join(extra)}。", "INVALID_DATA")
+    mode = raw.get("mode")
+    require(isinstance(mode, str) and mode in AUTONOMY_MODES,
+            "autonomy.mode 必须是 supervised 或 closed-loop。", "INVALID_DATA")
+    target_branch = raw.get("target_branch")
+    if mode == "supervised":
+        require(target_branch is None, "autonomy.mode 为 supervised 时禁止设置 target_branch。", "INVALID_DATA")
+    else:
+        require(_valid_branch_ref(target_branch),
+                "autonomy.mode 为 closed-loop 时必须配置合法的 target_branch。", "INVALID_DATA")
+    raw_paths = raw.get("protected_paths", [])
+    require(isinstance(raw_paths, list), "autonomy.protected_paths 必须是字符串列表。", "INVALID_DATA")
+    for p in raw_paths:
+        require(
+            isinstance(p, str) and p.strip() == p and 0 < len(p) <= 256
+            and not p.startswith("/") and not p.startswith("\\")
+            and ".." not in p.replace("\\", "/").split("/") and "\0" not in p,
+            "autonomy.protected_paths 必须是非空仓库相对路径模式，禁止绝对路径或 .. 路径段。",
+            "INVALID_DATA",
+        )
+    return registry.AutonomySpec(
+        mode=mode,
+        target_branch=target_branch,
+        protected_paths=tuple(dict.fromkeys(raw_paths)),
+    )
+
+
+def validate_autonomy_repos(wf, repos):
+    if wf.autonomy.mode != "closed-loop":
+        return
+    target = wf.autonomy.target_branch
+    for repo in repos or ():
+        if not isinstance(repo, dict) or repo.get("kind", "git") != "git":
+            continue
+        default_branch = repo.get("defaultBranch")
+        require(
+            default_branch != target,
+            f"{repo.get('name') or repo.get('alias') or 'git'} 的 autonomy.target_branch ({target}) 不能等于默认分支 {default_branch}。",
+            "INVALID_DATA",
+        )
+
+
+def effective_base_ref(work, repo, *, root=None):
+    """返回 (base_ref, target_branch)：supervised 用 origin/<defaultBranch>，closed-loop 用 origin/<target_branch>。"""
+    default_branch = repo["defaultBranch"]
+    default_ref = "refs/remotes/origin/" + default_branch
+    if work is None:
+        return default_ref, None
+    wf = resolve_workflow(work, root=root)
+    if wf.autonomy.mode == "closed-loop":
+        target = wf.autonomy.target_branch
+        require(
+            isinstance(target, str) and bool(target) and target != default_branch,
+            f"autonomy.target_branch 无效或等于默认分支 {default_branch}。",
+            "INVALID_DATA",
+        )
+        return "refs/remotes/origin/" + target, target
+    return default_ref, None
+
+
 def parse_workflow_dict(data, *, expected_pack=None, base=None):
     require(isinstance(data, dict), "workflow.json 顶层必须是 JSON 对象。", "INVALID_DATA")
     if "intents" in data:
@@ -214,6 +293,19 @@ def parse_workflow_dict(data, *, expected_pack=None, base=None):
         pack = base.pack
     if expected_pack is not None:
         require(pack == expected_pack, f"workflow.json 的 pack ({pack}) 与预期 ({expected_pack}) 不一致。", "INVALID_DATA")
+
+    if "description" in data:
+        raw_desc = data.get("description")
+        require(
+            isinstance(raw_desc, str) and bool(raw_desc.strip()) and len(raw_desc) <= 240 and "\0" not in raw_desc,
+            "workflow.json 的 description 必须是非空字符串（长度不超过 240 且不含空字符）。",
+            "INVALID_DATA",
+        )
+        description = raw_desc.strip()
+    elif base is not None:
+        description = base.description
+    else:
+        description = ""
 
     if "entities" in data or base is None:
         entities = _str_tuple(data.get("entities"), "entities")
@@ -250,12 +342,21 @@ def parse_workflow_dict(data, *, expected_pack=None, base=None):
     else:
         default_task_type = base.default_task_type
 
+    if "autonomy" in data:
+        autonomy = parse_autonomy(data["autonomy"])
+    elif base is not None:
+        autonomy = base.autonomy
+    else:
+        autonomy = registry.AutonomySpec()
+
     spec = registry.WorkflowSpec(
         pack=pack,
         default_task_type=default_task_type,
         entities=entities,
         task_types=task_types,
         immutable_guards=immutable_guards,
+        autonomy=autonomy,
+        description=description,
     )
     return registry.validate_workflow_spec(spec, base=base)
 
@@ -278,9 +379,11 @@ def _spec_cache_token(spec):
         return None
     return (
         spec.pack,
+        spec.description,
         spec.default_task_type,
         spec.entities,
         tuple(sorted(spec.immutable_guards.items())),
+        (spec.autonomy.mode, spec.autonomy.target_branch, spec.autonomy.protected_paths),
         tuple(
             (
                 tname, tspec.initial_stage, tspec.requires_resource, tspec.default_acceptance,
@@ -355,27 +458,57 @@ def resolve_workflow(work=None, root=None):
     return load_workflow_file(work_wf, expected_pack=pack, root=root_p, base=base)
 
 
-def _skill_description(checked_path):
-    """提取 SKILL.md frontmatter 中的精简 description，避免目录膨胀。"""
+def _skill_frontmatter(checked_path):
     try:
-        raw = checked_path.read_text(encoding="utf-8")
+        raw = checked_path.read_text(encoding="utf-8").replace("\r\n", "\n")
     except (OSError, UnicodeError):
         return ""
     head = re.match(r"^---\n(.*?)\n---(?:\n|$)", raw, re.S)
-    if not head:
+    return head[1] if head else ""
+
+
+def _skill_description(checked_path, *, front=None):
+    """提取 SKILL.md frontmatter 中的精简 description（支持单行与 YAML 块标量），避免目录膨胀。"""
+    front = _skill_frontmatter(checked_path) if front is None else front
+    if not front:
         return ""
-    match = re.search(r"^description:[ \t]*(.*)$", head[1], re.M)
-    if not match:
+    lines = front.split("\n")
+    desc = ""
+    for idx, line in enumerate(lines):
+        m = re.match(r"^description:[ \t]*(.*)$", line)
+        if not m:
+            continue
+        val = m[1].strip()
+        is_block_scalar = bool(re.fullmatch(r"[>|](?:[+-]\d*|\d+[+-]?)?(?:\s+#.*)?", val))
+        if not val or is_block_scalar:
+            block = []
+            for sub in lines[idx + 1:]:
+                if not sub.strip():
+                    continue
+                if sub[0] in (" ", "\t"):
+                    block.append(sub.strip())
+                else:
+                    break
+            desc = " ".join(block).strip()
+            if not is_block_scalar and len(desc) >= 2 and desc[0] == desc[-1] and desc[0] in ('"', "'"):
+                desc = desc[1:-1]
+        else:
+            desc = val
+            if len(desc) >= 2 and desc[0] == desc[-1] and desc[0] in ('"', "'"):
+                desc = desc[1:-1]
+        break
+    if not desc:
         return ""
-    desc = match[1].strip().strip("\"'")
-    for sep in ("。", "：", "；"):
-        idx = desc.find(sep)
-        if 10 <= idx <= 52:
-            desc = desc[:idx]
-            break
     if len(desc) > 160:
         desc = desc[:157].rstrip() + "..."
     return desc
+
+
+def _skill_model_disabled(checked_path, *, front=None):
+    front = _skill_frontmatter(checked_path) if front is None else front
+    if not front:
+        return False
+    return bool(re.search(r"^disable-model-invocation:[ \t]*true\b", front, re.M | re.I))
 
 
 def resolve_skill_path(skill_name, work=None, root=None):
@@ -400,8 +533,72 @@ def resolve_skill_path(skill_name, work=None, root=None):
     return None
 
 
+def _skill_name(checked_path, fallback, *, front=None):
+    """提取 SKILL.md frontmatter 中的 name，缺失时回退到目录名。"""
+    front = _skill_frontmatter(checked_path) if front is None else front
+    if not front:
+        return fallback
+    match = re.search(r"^name:[ \t]*(.*)$", front, re.M)
+    name = match[1].strip().strip("\"'") if match else ""
+    return name or fallback
+
+
+def _discover_vendor_skills(root_p, pack):
+    """扫描当前 Pack 已安装的 .local/vendor-skills/ 子技能，以最低优先级 scope='vendor' 暴露。"""
+    vendor_root = root_p / ".local/vendor-skills"
+    if vendor_root.is_symlink() or not vendor_root.is_dir():
+        return {}
+    mf = root_p / "packs" / pack / "vendor-skills.json"
+    if not mf.exists() or mf.is_symlink():
+        return {}
+    try:
+        import vendor_skills as vs
+    except ImportError:
+        return {}
+    try:
+        entries = vs.load_manifest(mf, root_p)
+    except ValueError:
+        return {}
+    found = {}
+    for entry in entries:
+        check = vs.check_installed(root_p, entry)
+        if check["status"] != "installed":
+            continue
+        rel = entry["path"]
+        subpaths = entry.get("subpaths")
+        scan_rels = [(Path(rel) / sp).as_posix() for sp in subpaths] if subpaths else [rel]
+        for scan_rel in scan_rels:
+            scan_root = root_p / scan_rel
+            for cur_dir, dirnames, filenames in os.walk(scan_root, followlinks=False):
+                cur_p = Path(cur_dir)
+                dirnames[:] = [d for d in sorted(dirnames) if d != ".git" and not (cur_p / d).is_symlink()]
+                for fname in sorted(filenames):
+                    if fname != "SKILL.md":
+                        continue
+                    fp = cur_p / fname
+                    if fp.is_symlink() or not fp.is_file():
+                        continue
+                    skill_rel = fp.relative_to(root_p).as_posix()
+                    checked = _safe_under(root_p, skill_rel)
+                    front = _skill_frontmatter(checked)
+                    if _skill_model_disabled(checked, front=front):
+                        continue
+                    sname = _skill_name(checked, cur_p.name, front=front)
+                    found.setdefault(
+                        sname,
+                        dict(
+                            name=sname,
+                            description=_skill_description(checked, front=front),
+                            scope="vendor",
+                            vendor=entry["id"],
+                            path=skill_rel,
+                        ),
+                    )
+    return found
+
+
 def discover_work_skills(work, root=None):
-    """列出当前 Work 可用的全部能力目录（core -> pack -> work 同名覆盖），统一校验防软/硬链接。"""
+    """列出当前 Work 可用的全部能力目录（vendor -> core -> pack -> work 同名覆盖），统一校验防软/硬链接。"""
     root_p = Path(core.ROOT if root is None else root).resolve()
     pack = (work.get("pack") or "coding") if isinstance(work, dict) else "coding"
     roots = [
@@ -410,7 +607,7 @@ def discover_work_skills(work, root=None):
     ]
     if isinstance(work, dict) and work.get("name"):
         roots.append(("work", root_p / "work" / work["name"] / "skills"))
-    seen = {}
+    seen = _discover_vendor_skills(root_p, pack)
     for scope, base in roots:
         if base.is_symlink():
             raise Error("UNSAFE_PATH", "禁止路径越界或软链接。")
@@ -424,28 +621,12 @@ def discover_work_skills(work, root=None):
                 raise Error("UNSAFE_PATH", "禁止路径越界或软链接。")
             if not entry.is_dir() or not skill_md.exists():
                 continue
+            if scope == "core" and entry.name == "wf-onboarding" and isinstance(work, dict) and work.get("name"):
+                continue
             rel = skill_md.relative_to(root_p).as_posix()
             checked = _safe_under(root_p, rel)
             seen[entry.name] = dict(name=entry.name, description=_skill_description(checked), scope=scope, path=rel)
     return [seen[k] for k in sorted(seen)]
-
-
-def stage_skills_detail(work, task_type, stage, root=None):
-    wf = resolve_workflow(work, root=root)
-    names = wf.stage_skills(task_type, stage)
-    resolved, missing = [], []
-    for name in names:
-        hit = resolve_skill_path(name, work, root=root)
-        if hit:
-            resolved.append(hit)
-        else:
-            missing.append(name)
-    return resolved, missing
-
-
-def stage_skills_for(work, task_type, stage, root=None):
-    resolved, _ = stage_skills_detail(work, task_type, stage, root=root)
-    return resolved
 
 
 def rules_template(pack, work_name, resources, root=None):

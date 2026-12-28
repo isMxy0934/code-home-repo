@@ -58,7 +58,7 @@
 - `--task`、`WF_TASK`、唯一匹配的仓库和分支依次用于定位任务。歧义或未匹配时明确指定编号。预览不调用 Git，门禁预览需给出任务编号。`task complete --dry-run` 仅核对保存的凭据，实际完成会再次检查工作树。
 - `gate run` 比较本机 `origin/<默认分支>` 与受测提交的变更路径。跨仓、生产观察、数据库迁移、公开协议、鉴权等风险会升级为 `standard`。工作区可在 `config/work.json` 的 `risk_paths` 按仓库和风险名追加相对路径匹配规则。业务语义、性能和发布风险需主动声明，例如 `task advance "$TASK_ID" --rev "$REV" --risk reliability`。命中风险后不可降级。仅人为指定且无风险的标准任务可用 `--level light --reason` 降级。
 - 跨仓交付至少要有一个固定版本的联合用例覆盖任务全部仓库，单仓用例即使各自通过也不能替代联合验证。缺少此用例时，`task check` 会返回 `missing_cross_repo_case`。
-- 每个仓库都要通过 Gate。成功自动写入当前提交的 Verify 摘要，跨仓候选由各仓提交组合确定。门禁、候选或风险规则过期时按 `task check` 返回的缺项处理。代码审查与门禁解耦且轮数可按 Work 加强配置（`task_types.delivery.guard_config.code_review.rounds`，Work 级只能提高不能低于 Pack 保底）：先用 `./wf context --task "$TASK_ID" [--tree <路径>]` 获取规范待审目标 `review_target`（含 `binding_id`、所需轮数 `required` 及该目标版本的当前进度 `passed`/`remaining`/`blocked`/`ready`；整体交付缺口另以 `check` 为准），再通过 `task advance --review pass|blocked --reviewer <独立会话ID> --review-of <binding_id> [--tree <路径>]` 逐轮登记（亦可在最后一仓 `gate run` 或 `task complete` 时补录最后一轮，必须携带 `--reviewer` 与 `--review-of`）；同版误报阻塞仅能由新的独立审查者用 `--resolve-review <审查者ID|legacy-blocked> --decision "<理由>"` 显式复核。同版本同范围重跑门禁保留有效审查，换提交、基线、风险等级或范围须重审。审查结论不代替标准任务的人工签收。
+- 每个仓库都要通过 Gate。成功自动写入当前提交的 Verify 摘要，跨仓候选由各仓提交组合确定。门禁、候选或风险规则过期时按 `task check` 返回的缺项处理。代码审查与门禁解耦且轮数可按 Work 加强配置（`task_types.delivery.guard_config.code_review.rounds`，Work 级只能提高不能低于 Pack 保底）：先用 `./wf context --task "$TASK_ID" [--tree <路径>]` 获取规范待审目标 `review_target`（含 `binding_id`、所需轮数 `required` 及该目标版本的当前进度 `passed`/`remaining`/`blocked`/`ready`；整体交付缺口另以 `check` 为准），再通过 `task advance --review pass|blocked --reviewer <独立会话ID> --review-of <binding_id> [--tree <路径>]` 逐轮登记（亦可在最后一仓 `gate run` 或 `task complete` 时补录最后一轮，必须携带 `--reviewer` 与 `--review-of`）；同版误报阻塞仅能由新的独立审查者用 `--resolve-review <审查者ID> --decision "<理由>"` 显式复核。同版本同范围重跑门禁保留有效审查，换提交、基线、风险等级或范围须重审。审查结论不代替标准任务的人工签收。
 - 生产观察签收需要有效的部署凭据。完成各仓门禁和审查后，使用 `--env prod` 和 `--stage observing`，绑定带 `hours` 的时间窗用例。在 `task advance` 中同时提供 `--deployed-at` 和 `--deploy-source`。实际部署版本与受测候选不同，还要传 `--deploy-version` 并用 `--deploy-note` 说明两者的映射依据。
 - 固定部署凭据后可跨机签收，无需原开发工作树。退出 `observing` 后再次进入须重新固定凭据。已有门禁的仓库再次执行测试时，开始重测和写回结果均会更新 Task 修订号。中断或失败时需重新跑通该仓门禁。代码审查被标为 `blocked`、门禁重测失败或换版都会阻断签收，需要重新核验。`gate run` 本身不能证明已部署。
 
@@ -75,7 +75,7 @@
 
 - `task create/link --suite` 展开指定套件的固定版本用例并去重，保留套件来源。`task link` 追加范围，`task advance --case/--suite` 指定完整的新范围。套件升级不会改变已有 Task。停用或超出任务仓库范围的用例不能新增。
 - 同一候选、环境、验收标准下，追加用例只补验新增项，换版只补验变更项。任务升级、关联用例、重复提交相同验收文字都不会清除阻塞。单项通过不能解除无用例的整体阻塞。更正误记通过同一范围的 `verify record --supersedes`，候选、环境和观察窗口不能混用。离线回测必须用同一次运行覆盖全部用例。
-- `acceptance_rev` 对应候选、环境及实质验收标准，变更后重新验收。`scope_rev` 用于识别签收范围变化，旧的人工签收不能继续使用。调整 PR、下一步或备注不影响测试证据。
+- `acceptance_rev` 对应候选、环境及实质验收标准，变更后重新验收。`scope_rev` 用于识别签收范围变化，旧的人工签收不能继续使用。调整 PR 或备注不影响测试证据。
 - `--add-repo` 只追加当前 Work 已登记的仓库。交付任务仅能加入主力仓。跨仓自动升级，原仓的有效门禁保留，组合候选和代码审查需重新核对。重复追加不会增加修订号。
 - 同仓同指纹的活跃或暂缓问题继续去重。已解决问题复发时，`issue record` 新建独立编号并以 `recurrence_of` 关联前次记录，须由新关联的交付任务验收。已取消问题默认保留原决定，返回 `requires_reason=true`，明确需要再次登记时传 `--reason`。`issue update` 仅调整未关闭问题的优先级，变更原因和时间保存在 `priority_history`。对于历史迁移、外部 PR 或运维配置修复且无未关闭/本机交付任务的问题，`issue decide --status resolved` 可在人工确认后同时提供 `--external-fix <依据>` 与有效的 `prod` 观测/验证摘要 `--verify VER-*` 结案并保留审计溯源。
 
@@ -90,7 +90,7 @@
 ./wf --work demo work show
 ./wf --work demo repo resolve backend
 ./wf task resolve --repo backend --branch feat-example
-./wf task context --issue ISS-0123456789ab
+./wf task resolve --issue ISS-0123456789ab
 ./wf task resolve --pr 101 --repo backend
 ./wf task resolve --commit 1111111111
 ```
@@ -129,7 +129,7 @@ first_id=$(printf '%s\n' "$first_result" | id_of)
 ./wf task advance "$task_id" --candidate second --rev 1
 second_id=$(run_scope | id_of)
 ./wf verify compare "$first_id" "$second_id"
-./wf task context "$task_id"
+./wf context --task "$task_id"
 ./wf task check "$task_id"
 ./wf task complete "$task_id" --rev 2
 ```
@@ -158,7 +158,7 @@ second_id=$(run_scope | id_of)
 {"body":"打开商品详情，检查商品名称与列表一致。","rules":{"runner":"checklist-v1"}}
 ```
 
-先用 `./wf task context <ID>` 核对受测环境、各仓提交和 `result.task.candidate`。跨仓任务须等各仓门禁通过，核对组合版本 `build-…`，不能用单仓 SHA 代替。生产观察使用已核实的部署版本。候选缺失或与实测版本不符时暂停登记。核对一致后省略 `--candidate`，沿用任务候选。
+先用 `./wf context --task <ID>` 核对受测环境、各仓提交和 `result.task.candidate`。跨仓任务须等各仓门禁通过，核对组合版本 `build-…`，不能用单仓 SHA 代替。生产观察使用已核实的部署版本。候选缺失或与实测版本不符时暂停登记。核对一致后省略 `--candidate`，沿用任务候选。
 
 使用 `./wf verify record --task "$TASK_ID" --case CASE-0123456789ab@2 --config "$CONFIG" --input -` 记录结果。替换为实际用例编号、版本和配置标识。
 
@@ -206,7 +206,7 @@ second_id=$(run_scope | id_of)
 
 无可计算用例时，`summary` 只能是 `smoke`、`inspection`、`review`、`observation`、`blocked`。可选 `window` 只收 `from`、`to`、`coverage`。分类说明不算通过，不要把日志或敏感值塞进版本、配置或文本字段。两个 Provider 使用两条独立用例，避免总量掩盖单个 Provider 的异常。
 
-`review` 和 `investigation` 任务需要结论且无阻塞。`replay` 仅使用本地或测试环境的已审查聚合样本。`delivery` 不能用演示数据自动完成。若计数满足、尚需人工确认，`task check` 返回 `review_digest`。维护者独立核实实际部署、版本和所有判据后，才可在受评审的 Work 配置 `config/reviews/<任务编号>.json` 记录 `{"digest":"核验后的值"}`。普通 Agent 没有批准命令。更正证据、切换候选或修订验收标准会使旧确认失效。没有真实证据时应保持未完成。
+`review` 和 `investigation` 任务需要结论且无阻塞。`replay` 仅使用本地或测试环境的已审查聚合样本。`delivery` 不能用演示数据自动完成。若计数满足、尚需人工确认，`task check` 返回 `review_digest`。维护者独立核实实际部署、版本和所有判据并明确批准后，通过受管命令 `./wf task signoff <ID> --rev <REV> --digest <review_digest>` 完成签收（亦兼容受评审 Work 下 `config/reviews/<任务编号>.json` 的 `{"digest":"核验后的值"}`）。更正证据、切换候选或修订验收标准会使旧确认失效。没有真实证据时应保持未完成。
 
 ## 多领域 Pack、泛化资源与产物快照（V6）
 
@@ -226,18 +226,18 @@ Home Repo 微内核通过 `packs/<pack>/workflow.json` 支持领域扩展（默�
 ./wf --work studio task advance "$TASK_ID" --stage reviewing --artifact drafts:ep01.md --rev "$REV"
 
 # 4. 按用途选入口（当前上下文 vs 历史检索 vs 固定版本原文 vs 实时核验）
-./wf context --work studio --resource drafts --topic 视频
+./wf context --work studio --resource drafts --topic 图文
 ./wf context --task "$TASK_ID"
-./wf --work studio search --repo drafts --query 视频
+./wf --work studio search --repo drafts --query 图文
 ./wf --work studio case show "$CASE_ID" --version 1
 ./wf --work studio task check "$TASK_ID"
 ```
 
 - **常用入口分工与渐进读取**：`context` 装配当前工作上下文（个人规则、`packs/<pack>/rules.md` 领域规则、Work 规则、完整简述的能力目录、资源与结构化 `env_hints`、同 Plan 兄弟任务摘要 `siblings`、关联 Plan 二级章节目录 `headings` 与活跃参考索引，参数用 `--resource` / `--topic`，独立盲审用 `--view review` 且严禁回退普通 `context`/`task show`/`task check`）；`search` 支持 `--resource`/`--repo` 与多词 AND 检索（默认含归档与历史版本并附 `snippet`/`match_in`）；`<kind> show` 支持单 ID 详情与多 ID 批量摘要，`plan show` 支持 `--outline`（仅元信息与章节目录）、`--section <标题>`、`--version <N>`（普通模式保留当前 `current_status`/`reason`/`links`/`referenced_by`，`--view review` 严格仅返快照），`issue show` 默认超过 5 条仅返最近 5 条（全量加 `--all`）；`task resolve` 轻量定位任务；`task check` 实时核验交付缺口。
 - **事后交付事实与受管人工签收**：`task complete` 支持顺带传 `--pr` / `--conclusion`；已完成（`done`）任务可通过 `./wf task deliver <ID> --rev <REV> [--pr <N>] [--conclusion ...] [--note ...]` 追加事后交付事实，并通过 `./wf verify record --task <ID> --env dev|sat|prod` 补录远端上线验证（标记 `post_delivery: true`，不改动冻结凭据）；需人工签收的任务在用户审阅成品并明确批准后执行 `./wf task signoff <ID> --rev <REV> --digest <review_digest>`（实时复算并核对 `review_digest`，兼容 `config/reviews/<TASK-ID>.json`）。
-- **`skills` 统一能力目录与精简事实状态**：`context`、`task context`、`work show` 返回合并去重后的精简能力目录（`core → pack → work` 同名覆盖，含 `name`、`description`、`scope`、`path`），Agent 按需自主读取对应 `SKILL.md`；已移除 `stage_skills`、`stage_info`、`stage.next` 强制流转以及 `task.next` 的新建、更新与搜索索引（历史数据仍可原样读取），`coding` 任务直接收敛为事实状态 `active`（进行中）/ `observing`（生产观察）/ `done` / `cancelled`（平滑兼容历史阶段名），所有门禁、审查、验收与人工签收约束完整保留。
+- **`skills` 统一能力目录与精简事实状态**：`context`（及 `work show --with-context`）返回合并去重后的精简能力目录（`core → pack → work` 同名覆盖，含 `name`、`description`、`scope`、`path`；已初始化 Work 自动排除 `wf-onboarding`），Agent 按需自主读取对应 `SKILL.md`；`work show` 默认仅返元数据与资源清单，避免与 `context` 重复下发规则与目录；已移除 `stage_skills`、`stage_info`、`task.next` 的新建、更新与搜索索引（历史数据仍可原样读取），`coding` 任务直接收敛为事实状态 `active`（进行中）/ `observing`（生产观察）/ `done` / `cancelled`（平滑兼容历史阶段名），所有门禁、审查、验收与人工签收约束完整保留。
 - **交接信息准确性**：任务固定引用的 `CASE@N`/`suite@N` 严格按该固定快照返回标题、版本与判据；已确认 Plan 的 `read_hint` 自动携带 `--version <N>`；短任务正文（≤ 500 字符）直接随上下文返回，长正文返回有界预览与 `body_read_hint`（`--view review` 直接返回完整受限正文）；`env_hints` 返回 `{"source", "topic"}` 可原样传给 `./wf env show <alias> --topic <topic>`；`WF_TASK` 环境变量对 `context` 与 `task context` 统一生效（显式 `--task` 优先，显式 `--work` 不被其他 Work 的 `WF_TASK` 劫持）；`context --topic` 仅匹配当前可见内容（不因已修订旧版本里的废弃词召回新版）。
-- 跨 Work 个人协作偏好可放在私有文件 `work/_personal/rules.md`（建议 ≤ 60 行，自动被公开导出隔离，不当作独立 Work），存在时由 `./wf context`、`./wf work show`、`./wf task context` 自动带出 `personal_rules`。
+- 跨 Work 个人协作偏好可放在私有文件 `work/_personal/rules.md`（建议 ≤ 60 行，自动被公开导出隔离，不当作独立 Work），存在时由 `./wf context`（及 `./wf work show --with-context`）自动带出 `personal_rules`。
 - `./wf work list`、`./wf work show`、`./wf work resolve` 与 `./wf task context` 均返回归一化的 `pack` 字段；存在非 Git 资源时同步返回 `resources`。
 - 若手写 `config/reviews/<TASK-ID>.json` 出现 JSON 语法损坏，`task check` / `task context` 返回 `<TASK-ID>:invalid_signoff` 缺口而非中断查询；软链接或路径越界仍直接拒绝（`UNSAFE_PATH`）。
 

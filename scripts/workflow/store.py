@@ -26,7 +26,7 @@ def parse(content, folder, stem):
     return dict(data, body=body.removesuffix("\n"))
 
 
-INDEX_VERSION = 2
+INDEX_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS source(path TEXT PRIMARY KEY, stamp TEXT);
@@ -38,6 +38,8 @@ CREATE INDEX IF NOT EXISTS doc_path ON docs(path);
 CREATE INDEX IF NOT EXISTS doc_list ON docs(kind,status,updated);
 CREATE TABLE IF NOT EXISTS edges(src TEXT, dst TEXT, PRIMARY KEY(src,dst));
 CREATE INDEX IF NOT EXISTS incoming ON edges(dst);
+CREATE TABLE IF NOT EXISTS deps(src TEXT, dst TEXT, PRIMARY KEY(src,dst));
+CREATE INDEX IF NOT EXISTS deps_dst ON deps(dst);
 CREATE TABLE IF NOT EXISTS requests(key TEXT PRIMARY KEY, hash TEXT, uid TEXT);
 CREATE INDEX IF NOT EXISTS req_uid ON requests(uid);
 """
@@ -66,6 +68,7 @@ class Store:
                     db.execute("DELETE FROM source")
                     db.execute("DELETE FROM docs")
                     db.execute("DELETE FROM edges")
+                    db.execute("DELETE FROM deps")
                     db.execute("DELETE FROM requests")
             db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS ft USING fts5(uid UNINDEXED, title, body, meta, history, tokenize='trigram')")
             if cur_ver != INDEX_VERSION:
@@ -105,6 +108,7 @@ class Store:
     def remove(self, name):
         for (uid,) in self.db.execute("SELECT uid FROM docs WHERE path=?", (name,)):
             self.db.execute("DELETE FROM edges WHERE src=?", (uid,))
+            self.db.execute("DELETE FROM deps WHERE src=?", (uid,))
             self.db.execute("DELETE FROM requests WHERE uid=?", (uid,))
             if self.fts:
                 self.db.execute("DELETE FROM ft WHERE uid=?", (uid,))
@@ -118,6 +122,9 @@ class Store:
                         (uid, doc["id"], name, doc["kind"], doc["status"], doc["updated"], data))
         for ref in doc["links"]:
             self.db.execute("INSERT OR IGNORE INTO edges VALUES (?,?)", (uid, ref.split("@")[0]))
+        if doc.get("kind") == "task":
+            for dep in doc.get("depends_on") or ():
+                self.db.execute("INSERT OR IGNORE INTO deps VALUES (?,?)", (uid, dep))
         for key, fp in doc.get("_requests", {}).items():
             self.db.execute("INSERT INTO requests VALUES (?,?,?)", (key, fp, uid))
         if self.fts:

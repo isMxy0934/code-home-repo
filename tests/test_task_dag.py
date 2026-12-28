@@ -1,0 +1,474 @@
+"""Task DAG 依赖校验、全链路防抢跑门禁、队列/急刹信号与 3-Task 离线沙盒闭环回归测试。"""
+import json
+from pathlib import Path
+import shutil
+import sqlite3
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from test_workflow_cli import CLI
+from workflow import core, dag
+
+
+class TaskDagTests(CLI):
+    def _write_work_workflow(self, payload):
+        wf_path = self.home / "config/workflow.json"
+        wf_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    def _setup_closed_loop(self, *, target_branch="auto-dev", branch="feat-seed"):
+        self._write_work_workflow({
+            "schema": 1,
+            "autonomy": {
+                "mode": "closed-loop",
+                "target_branch": target_branch,
+                "protected_paths": ["protected/*"],
+            },
+        })
+        tree = self.gate_fixture(alias="backend", branch=branch)
+        shutil.copy2(ROOT / "scripts/worktree.sh", self.scripts / "worktree.sh")
+        self.git(tree, "push", "-q", "origin", f"main:refs/heads/{target_branch}")
+        self.git(tree, "fetch", "-q", "origin", target_branch)
+        return tree
+
+    def _confirmed_plan(self, title="DAG 实施方案"):
+        p = self.call("plan", "create", "--repo", "backend", "--title", title, data={"body": "## 阶段\n- 切片 1"})
+        self.call("plan", "confirm", p["id"], "--rev", str(p["rev"]))
+        return p["id"]
+
+    def test_zero_migration_index_rebuild_and_frontmatter_cleanliness(self):
+        # 1) 无依赖单任务不落盘 depends_on，兼容既有全部读取逻辑
+        t1 = self.task(title="历史无依赖任务")
+        t1_path = self.home / "tasks" / f"{t1['id']}.md"
+        self.assertNotIn("depends_on", t1_path.read_text(encoding="utf-8"))
+
+        t2 = self.task("--depends-on", t1["id"], title="带依赖任务")
+        t2_path = self.home / "tasks" / f"{t2['id']}.md"
+        self.assertIn("depends_on", t2_path.read_text(encoding="utf-8"))
+        self.assertEqual(t2["depends_on"], [t1["id"]])
+
+        # 2) 验证 deps 独立表与 edges 隔离，以及模拟旧 INDEX_VERSION=2 索引自动全量重建到 v3
+        self.call("task", "show", t2["id"])
+        db_path = self.root / "tmp/cache/sqlite/demo/index.db"
+        self.assertTrue(db_path.is_file())
+        with sqlite3.connect(db_path) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
+            self.assertEqual(db.execute("SELECT src, dst FROM deps").fetchall(), [(t2["id"], t1["id"])])
+            self.assertNotIn((t2["id"], t1["id"]), db.execute("SELECT src, dst FROM edges").fetchall())
+            # 模拟 v2 旧索引（无 deps 表）
+            db.execute("DROP TABLE deps")
+            db.execute("PRAGMA user_version = 2")
+
+        shown = self.call("task", "show", t2["id"])
+        self.assertEqual(shown["depends_on"], [t1["id"]])
+        self.assertEqual(shown["blocked_by"][0]["id"], t1["id"])
+        with sqlite3.connect(db_path) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
+            self.assertEqual(db.execute("SELECT src, dst FROM deps").fetchall(), [(t2["id"], t1["id"])])
+
+        # 3) 清空 depends_on 时从 Markdown frontmatter 彻底移除键
+        unlinked = self.call("task", "link", t2["id"], "--rev", str(t2["rev"]), "--remove-depends-on", t1["id"])
+        self.assertNotIn("depends_on", unlinked)
+        self.assertNotIn("depends_on", t2_path.read_text(encoding="utf-8"))
+
+    def test_validation_cycles_cross_work_and_cancelled_creation_rejected(self):
+        t1 = self.task(title="节点 T1")["id"]
+        t2 = self.task("--depends-on", t1, title="节点 T2")["id"]
+        t3 = self.task("--depends-on", t2, title="节点 T3")["id"]
+
+        # 非法 ID 格式拒绝
+        self.invoke("task", "create", "--repo", "backend", "--title", "坏 ID",
+                    "--depends-on", "BAD-123", code=2, error="INVALID_INPUT")
+        self.invoke("task", "create", "--repo", "backend", "--title", "非 Task ID",
+                    "--depends-on", "PLAN-0123456789ab", code=2, error="INVALID_INPUT")
+
+        # 自依赖拒绝（返回精确环路径）
+        err_self = self.invoke("task", "link", t1, "--rev", "1", "--depends-on", t1, code=3, error="CONFLICT")
+        self.assertEqual(err_self["error"]["cycle"], [t1, t1])
+
+        # 2 节点环拒绝：T2 -> T1，尝试加 T1 -> T2
+        err_2 = self.invoke("task", "link", t1, "--rev", "1", "--depends-on", t2, code=3, error="CONFLICT")
+        self.assertEqual(err_2["error"]["cycle"], [t1, t2, t1])
+
+        # 3 节点环拒绝：T3 -> T2 -> T1，尝试加 T1 -> T3
+        err_3 = self.invoke("task", "link", t1, "--rev", "1", "--depends-on", t3, code=3, error="CONFLICT")
+        self.assertEqual(err_3["error"]["cycle"], [t1, t3, t2, t1])
+
+        # 禁止新建依赖已 cancelled 任务
+        tc = self.task(title="将取消任务")
+        self.call("task", "cancel", tc["id"], "--rev", str(tc["rev"]), "--reason", "放弃方案")
+        self.invoke("task", "create", "--repo", "backend", "--title", "依赖已取消",
+                    "--depends-on", tc["id"], code=2, error="INVALID_STATE")
+        self.invoke("task", "link", t1, "--rev", "1", "--depends-on", tc["id"], code=2, error="INVALID_STATE")
+
+        # 跨 Work 物理隔离拒绝
+        other_cfg = self.root / "work/other/config/repos.json"
+        other_cfg.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(self.home / "config/repos.json", other_cfg)
+        self.call("work", "create", "other", "--repo", "backend")
+        other_t = self.call("--work", "other", "task", "create", "--repo", "backend", "--title", "跨区任务")["id"]
+        self.invoke("--work", "demo", "task", "create", "--repo", "backend", "--title", "跨区依赖",
+                    "--depends-on", other_t, code=2, error="NOT_FOUND")
+
+    def test_upstream_cancel_warns_blocks_and_doctor_static_checks(self):
+        t1 = self.task(title="上游 T1")
+        t2 = self.task("--depends-on", t1["id"], title="下游 T2")
+
+        # 裁决 3：cancel 上游允许止损，强告警并返回 impacted_dependents
+        cancelled = self.invoke("task", "cancel", t1["id"], "--rev", str(t1["rev"]), "--reason", "需求变更止损")
+        self.assertTrue(any("受影响" in w and t2["id"] in w for w in cancelled["warnings"]))
+        self.assertEqual([x["id"] for x in cancelled["result"]["impacted_dependents"]], [t2["id"]])
+
+        # 下游绝不放行：进入 stalled (upstream_cancelled) 并触发 escalation_needed=true
+        chk = self.call("task", "check", t2["id"], code=4)
+        self.assertFalse(chk["ready"])
+        self.assertIn(f"dep:{t1['id']}:upstream_cancelled", chk["gaps"])
+        self.assertEqual(chk["blocked_by"][0]["reason"], "upstream_cancelled")
+
+        dash = self.call("dashboard")
+        self.assertTrue(dash["dag"]["escalation_needed"])
+        stalled_map = {x["id"]: x for x in dash["dag"]["stalled_tasks"]}
+        self.assertIn(t2["id"], stalled_map)
+        self.assertIn("upstream_cancelled", stalled_map[t2["id"]]["stall_reasons"])
+        self.assertEqual(self.call("task", "list", "--ready")["items"], [])
+
+        # 解绑已取消上游后立即恢复就绪
+        self.call("task", "link", t2["id"], "--rev", str(t2["rev"]), "--remove-depends-on", t1["id"])
+        ready_ids = [x["id"] for x in self.call("task", "list", "--ready")["items"]]
+        self.assertEqual(ready_ids, [t2["id"]])
+        self.assertFalse(self.call("dashboard")["dag"]["escalation_needed"])
+
+        # doctor 静检：断链与环路
+        t2_file = self.home / "tasks" / f"{t2['id']}.md"
+        raw = t2_file.read_text(encoding="utf-8")
+        head, sep, body = raw.partition("\n---\n")
+        meta = json.loads(head[4:])
+        meta["depends_on"] = ["TASK-000000000000"]
+        t2_file.write_text("---\n" + json.dumps(meta, ensure_ascii=False, sort_keys=True) + sep + body, encoding="utf-8")
+
+        # missing_dependency 也能被 dashboard.dag 捕获并触发 escalation_needed
+        dash_miss = self.call("dashboard")
+        self.assertTrue(dash_miss["dag"]["escalation_needed"])
+        self.assertIn("missing_dependency", dash_miss["dag"]["stalled_tasks"][0]["stall_reasons"])
+        err_doc_miss = self.invoke("doctor", code=2, error="INVALID_DATA")
+        self.assertEqual(err_doc_miss["error"]["missing_dependencies"], [[t2["id"], "TASK-000000000000"]])
+
+        # 注入静态 2 节点环，doctor 必须检出
+        t3 = self.task(title="环节点 T3")
+        t3_file = self.home / "tasks" / f"{t3['id']}.md"
+        meta["depends_on"] = [t3["id"]]
+        t2_file.write_text("---\n" + json.dumps(meta, ensure_ascii=False, sort_keys=True) + sep + body, encoding="utf-8")
+        raw3 = t3_file.read_text(encoding="utf-8")
+        h3, s3, b3 = raw3.partition("\n---\n")
+        m3 = json.loads(h3[4:])
+        m3["depends_on"] = [t2["id"]]
+        t3_file.write_text("---\n" + json.dumps(m3, ensure_ascii=False, sort_keys=True) + s3 + b3, encoding="utf-8")
+        err_doc_cyc = self.invoke("doctor", code=2, error="INVALID_DATA")
+        self.assertGreaterEqual(len(err_doc_cyc["error"]["cycle"]), 3)
+
+    def test_hard_guards_anti_jumping_closed_loop_unlink_and_review_isolation(self):
+        tree_seed = self._setup_closed_loop(target_branch="auto-dev", branch="feat-seed")
+        plan_id = self._confirmed_plan("防抢跑与盲审隔离方案")
+
+        t1 = self.task("--link", plan_id, "--branch", "feat-seed", title="上游 T1")
+        t2 = self.task("--link", plan_id, "--depends-on", t1["id"], title="下游 T2")
+
+        # 裁决 1：上游未 done 时，worktree add / gate run / gate push / gate land / advance --stage / complete 全部硬阻断
+        for op_args in (
+            ("worktree", "add", "backend", "feat-t2-early", "--task", t2["id"]),
+            ("gate", "run", "backend", tree_seed, "--task", t2["id"], "--dry-run"),
+            ("gate", "push", "backend", tree_seed, "--task", t2["id"], "--dry-run"),
+            ("gate", "land", "backend", tree_seed, "--task", t2["id"], "--dry-run"),
+            ("task", "advance", t2["id"], "--rev", str(t2["rev"]), "--stage", "observing"),
+        ):
+            err = self.invoke(*op_args, code=4, error="INCOMPLETE")
+            self.assertEqual(err["error"]["reason"], "UPSTREAM_UNFINISHED", op_args)
+            self.assertEqual(err["error"]["blocked_by"][0]["id"], t1["id"])
+
+        # 无 --stage 的元信息更新不被阻断
+        adv_meta = self.call("task", "advance", t2["id"], "--rev", str(t2["rev"]), "--decision", "先补充方案决策")
+        self.assertEqual(adv_meta["decisions"], ["先补充方案决策"])
+
+        # task complete 硬阻断
+        err_comp = self.invoke("task", "complete", t2["id"], "--rev", str(adv_meta["rev"]), code=4, error="INCOMPLETE")
+        self.assertIn(f"dep:{t1['id']}:pending", err_comp["error"]["gaps"])
+
+        # 裁决 2：closed-loop 自治模式禁止自动解除非 cancelled 上游依赖
+        err_unlink = self.invoke("task", "link", t2["id"], "--rev", str(adv_meta["rev"]),
+                                 "--remove-depends-on", t1["id"], code=2, error="FORBIDDEN")
+        self.assertEqual(err_unlink["error"]["reason"], "CLOSED_LOOP_UNLINK_FORBIDDEN")
+
+        # 视图验证：task show（单条 & 批量）、context siblings、plan show default vs review 物理隔离
+        show_t1 = self.call("task", "show", t1["id"])
+        self.assertEqual(show_t1["dependents"], [t2["id"]])
+        show_t2 = self.call("task", "show", t2["id"])
+        self.assertEqual(show_t2["depends_on"], [t1["id"]])
+        self.assertEqual(show_t2["blocked_by"][0]["id"], t1["id"])
+        batch = self.call("task", "show", t1["id"], t2["id"])["items"]
+        self.assertEqual(batch[0]["dependents"], [t2["id"]])
+        self.assertEqual(batch[1]["depends_on"], [t1["id"]])
+
+        ctx_t1 = self.call("context", "--task", t1["id"])
+        sib = next(s for s in ctx_t1["siblings"] if s["id"] == t2["id"])
+        self.assertEqual(sib["depends_on"], [t1["id"]])
+
+        plan_def = self.call("plan", "show", plan_id)
+        self.assertIn("dag_summary", plan_def)
+        self.assertEqual(plan_def["dag_summary"]["ready"], [t1["id"]])
+        self.assertEqual(plan_def["dag_summary"]["blocked"], [t2["id"]])
+
+        # 盲审视图物理隔离：plan show --view review 与 context --view review 零泄漏
+        plan_rev = self.call("plan", "show", plan_id, "--view", "review")
+        for forbidden in ("dag_summary", "blocked_by", "stalled_tasks", "escalation_needed", "depends_on"):
+            self.assertNotIn(forbidden, plan_rev)
+        ctx_rev = self.call("context", "--task", t2["id"], "--view", "review")
+        for forbidden in ("dag_summary", "blocked_by", "stalled_tasks", "escalation_needed", "depends_on", "siblings"):
+            self.assertNotIn(forbidden, ctx_rev)
+            self.assertNotIn(forbidden, ctx_rev["task"])
+
+        # 上游取消后，closed-loop 允许显式清理 upstream_cancelled 依赖
+        self.call("task", "cancel", t1["id"], "--rev", str(t1["rev"]), "--reason", "上游作废")
+        unlinked = self.call("task", "link", t2["id"], "--rev", str(adv_meta["rev"]), "--remove-depends-on", t1["id"])
+        self.assertNotIn("depends_on", unlinked)
+
+        # 验证 task_blocked 与 failed_gate 纯派生 stalled_tasks
+        t_blk = self.task(title="手动阻塞任务")
+        self.call("task", "advance", t_blk["id"], "--rev", str(t_blk["rev"]), "--blocker", "等待外部接口")
+        dash_blk = self.call("dashboard")
+        self.assertTrue(dash_blk["dag"]["escalation_needed"])
+        blk_entry = next(x for x in dash_blk["dag"]["stalled_tasks"] if x["id"] == t_blk["id"])
+        self.assertEqual(blk_entry["stall_reasons"], ["task_blocked"])
+
+        # 模拟 failed_gate（在 gate_rechecks 中记录 failed）
+        t_blk_file = self.home / "tasks" / f"{t_blk['id']}.md"
+        raw = t_blk_file.read_text(encoding="utf-8")
+        h, s, b = raw.partition("\n---\n")
+        m = json.loads(h[4:])
+        m["blocker"] = ""
+        m["gate_rechecks"] = {"backend": {"started": "2026-01-01T00:00:00Z", "status": "failed"}}
+        t_blk_file.write_text("---\n" + json.dumps(m, ensure_ascii=False, sort_keys=True) + s + b, encoding="utf-8")
+        dash_fg = self.call("dashboard")
+        fg_entry = next(x for x in dash_fg["dag"]["stalled_tasks"] if x["id"] == t_blk["id"])
+        self.assertEqual(fg_entry["stall_reasons"], ["failed_gate"])
+
+    def test_e2e_sandbox_3task_dag_closed_loop_and_rework_fuse_freeze(self):
+        """端到端离线沙盒：Plan(confirmed) -> T1 ∥ T2 -> T3（并发、non_ff rebase、解锁合入）+ T4 -> T5 熔断急刹。"""
+        self._setup_closed_loop(target_branch="auto-dev", branch="feat-seed")
+        remote = self.root / "backend.git"
+        plan_id = self._confirmed_plan("3-Task 并行收敛闭环方案")
+
+        t1 = self.task("--link", plan_id, title="T1 核心模型")["id"]
+        t2 = self.task("--link", plan_id, title="T2 索引模块")["id"]
+        t3 = self.task("--link", plan_id, "--depends-on", f"{t1},{t2}", title="T3 集成收敛")["id"]
+
+        # 1) 初始队列：ready=[T1, T2], blocked=[T3]
+        dag0 = self.call("plan", "show", plan_id)["dag_summary"]
+        self.assertEqual(set(dag0["ready"]), {t1, t2})
+        self.assertEqual(dag0["blocked"], [t3])
+        self.assertFalse(dag0["escalation_needed"])
+        self.assertEqual({x["id"] for x in self.call("task", "list", "--ready")["items"]}, {t1, t2})
+
+        # T3 抢跑 worktree add / task complete 均被硬拦
+        err_t3_wt = self.invoke("worktree", "add", "backend", "feat-t3", "--task", t3, code=4, error="INCOMPLETE")
+        self.assertEqual(err_t3_wt["error"]["reason"], "UPSTREAM_UNFINISHED")
+        self.invoke("task", "complete", t3, "--rev", "1", code=4, error="INCOMPLETE")
+
+        # 2) T1 与 T2 基于初始 origin/auto-dev 并发创建工作树并各自提交
+        self.call("worktree", "add", "backend", "feat-t1", "--task", t1)
+        self.call("worktree", "add", "backend", "feat-t2", "--task", t2)
+        tree1 = self.root / "trees/demo-backend-core/feat-t1"
+        tree2 = self.root / "trees/demo-backend-core/feat-t2"
+
+        (tree1 / "mod_t1.py").write_text("T1 = True\n", encoding="utf-8")
+        self.git(tree1, "add", "mod_t1.py")
+        self.git(tree1, "commit", "-qm", "feat: t1")
+        sha1 = self.git(tree1, "rev-parse", "HEAD")
+
+        (tree2 / "mod_t2.py").write_text("T2 = True\n", encoding="utf-8")
+        self.git(tree2, "add", "mod_t2.py")
+        self.git(tree2, "commit", "-qm", "feat: t2")
+
+        # T1 先跑门禁、独立盲审、gate land 并 complete
+        self.call("gate", "run", "backend", tree1, "--task", t1, *self.review_flags(t1, tree1, reviewer="rev-t1"))
+        land1 = self.call("gate", "land", "backend", tree1, "--task", t1)
+        self.assertEqual(land1["sha"], sha1)
+        self.call("task", "complete", t1, "--rev", str(self.call("task", "show", t1)["rev"]))
+
+        # T1 完成后 T3 仍被 T2 阻塞
+        chk_t3_mid = self.call("task", "check", t3, code=4)
+        self.assertEqual([b["id"] for b in chk_t3_mid["blocked_by"]], [t2])
+        self.invoke("worktree", "add", "backend", "feat-t3", "--task", t3, code=4, error="INCOMPLETE")
+
+        # 3) T2 门禁+盲审通过后尝试 gate land 遇到 NON_FAST_FORWARD -> rebase 重测后成功 land + complete
+        self.call("gate", "run", "backend", tree2, "--task", t2, *self.review_flags(t2, tree2, reviewer="rev-t2a"))
+        err_nff = self.invoke("gate", "land", "backend", tree2, "--task", t2, code=4, error="INCOMPLETE")
+        self.assertEqual(err_nff["error"]["details"]["reason"], "NON_FAST_FORWARD")
+
+        self.git(tree2, "fetch", "-q", "origin", "auto-dev")
+        self.git(tree2, "rebase", "-q", "origin/auto-dev")
+        sha2 = self.git(tree2, "rev-parse", "HEAD")
+        self.call("gate", "run", "backend", tree2, "--task", t2, *self.review_flags(t2, tree2, reviewer="rev-t2b"))
+        land2 = self.call("gate", "land", "backend", tree2, "--task", t2)
+        self.assertEqual(land2["sha"], sha2)
+        self.call("task", "complete", t2, "--rev", str(self.call("task", "show", t2)["rev"]))
+
+        # 4) T1 & T2 均 done 后 T3 自动进入 ready，建工作树天然继承 T1+T2 提交并合入收尾
+        dag_unlocked = self.call("plan", "show", plan_id)["dag_summary"]
+        self.assertEqual(dag_unlocked["done"], 2)
+        self.assertEqual(dag_unlocked["ready"], [t3])
+        self.assertEqual(dag_unlocked["blocked"], [])
+        self.assertEqual([x["id"] for x in self.call("task", "list", "--ready")["items"]], [t3])
+
+        self.call("worktree", "add", "backend", "feat-t3", "--task", t3)
+        tree3 = self.root / "trees/demo-backend-core/feat-t3"
+        self.assertEqual(self.git(tree3, "rev-parse", "HEAD"), sha2)
+        self.assertTrue((tree3 / "mod_t1.py").is_file() and (tree3 / "mod_t2.py").is_file())
+        (tree3 / "mod_t3.py").write_text("from mod_t1 import T1\nfrom mod_t2 import T2\n", encoding="utf-8")
+        self.git(tree3, "add", "mod_t3.py")
+        self.git(tree3, "commit", "-qm", "feat: t3 integrate")
+        sha3 = self.git(tree3, "rev-parse", "HEAD")
+        self.call("gate", "run", "backend", tree3, "--task", t3, *self.review_flags(t3, tree3, reviewer="rev-t3"))
+        land3 = self.call("gate", "land", "backend", tree3, "--task", t3)
+        self.assertEqual(land3["sha"], sha3)
+        self.assertEqual(self.git(remote, "rev-parse", "refs/heads/auto-dev"), sha3)
+        self.call("task", "complete", t3, "--rev", str(self.call("task", "show", t3)["rev"]))
+
+        dag_done = self.call("plan", "show", plan_id)["dag_summary"]
+        self.assertTrue(dag_done["all_done"])
+        self.assertEqual(dag_done["done"], 3)
+        self.assertFalse(dag_done["escalation_needed"])
+
+        # 5) T4 -> T5：上游触发盲审熔断（max_rework_rounds=1）后 escalation_needed=true、impacted_downstream_count=1、T5 冻结
+        plan2_id = self._confirmed_plan("熔断急刹验证方案")
+        t4 = self.task("--link", plan2_id, title="T4 触发熔断")["id"]
+        t5 = self.task("--link", plan2_id, "--depends-on", t4, title="T5 下游冻结")["id"]
+        self.call("worktree", "add", "backend", "feat-t4", "--task", t4)
+        tree4 = self.root / "trees/demo-backend-core/feat-t4"
+        (tree4 / "mod_t4.py").write_text("x = 1\n", encoding="utf-8")
+        self.git(tree4, "add", "mod_t4.py")
+        self.git(tree4, "commit", "-qm", "feat: t4")
+        ctx4 = self.call("context", "--task", t4, "--tree", tree4)
+        b4 = ctx4["review_target"]["binding_id"]
+        self.call("gate", "run", "backend", tree4, "--task", t4,
+                  "--review", "blocked", "--reviewer", "rev-fuse", "--review-of", b4)
+
+        dash_fused = self.call("dashboard")
+        self.assertTrue(dash_fused["dag"]["escalation_needed"])
+        stalled_t4 = next(x for x in dash_fused["dag"]["stalled_tasks"] if x["id"] == t4)
+        self.assertIn("rework_limit_fused", stalled_t4["stall_reasons"])
+        self.assertEqual(stalled_t4["impacted_downstream_count"], 1)
+        self.assertTrue(bool(stalled_t4["blocker"]))
+
+        plan2_dag = self.call("plan", "show", plan2_id)["dag_summary"]
+        self.assertTrue(plan2_dag["escalation_needed"])
+        self.assertEqual(plan2_dag["stalled"], [t4])
+        self.assertEqual(plan2_dag["blocked"], [t5])
+        self.assertEqual(plan2_dag["ready"], [])
+
+        # T5 保持冻结，ready 队列为空
+        self.assertEqual(self.call("task", "list", "--ready")["items"], [])
+        err_t5 = self.invoke("worktree", "add", "backend", "feat-t5", "--task", t5, code=4, error="INCOMPLETE")
+        self.assertEqual(err_t5["error"]["reason"], "UPSTREAM_UNFINISHED")
+
+    def test_edge_cases_diamond_parse_combined_link_media_pack_and_cancelled_pruning(self):
+        # 1) parse_depends_on：大小写、去重、逗号空格混合与非法项边界
+        id_a, id_b = "TASK-aaaaaaaaaaaa", "TASK-bbbbbbbbbbbb"
+        self.assertEqual(dag.parse_depends_on([f"  {id_a} , {id_b} ", id_a]), [id_a, id_b])
+        for bad in ("TASK-ABCDEF012345", f"{id_a},,{id_b}", "   ", [123]):
+            with self.assertRaises(core.Error) as ctx:
+                dag.parse_depends_on(bad)
+            self.assertEqual(ctx.exception.code, "INVALID_INPUT")
+
+        # 2) 菱形 DAG（A -> B, A -> C, B -> D, C -> D）绝不误报成环，doctor 零报错
+        ta = self.task(title="菱形根 A")["id"]
+        tb = self.task("--depends-on", ta, title="菱形左 B")["id"]
+        tc = self.task("--depends-on", ta, title="菱形右 C")["id"]
+        td = self.task("--depends-on", f" {tb} , {tc} , {tb} ", title="菱形汇聚 D")
+        self.assertEqual(td["depends_on"], [tb, tc])
+        self.call("doctor")
+
+        # 3) _impacted_downstream_count 遇到中间 cancelled 节点不穿透计入下游活跃节点
+        c1 = self.task(title="链头 C1")
+        c2 = self.task("--depends-on", c1["id"], title="链中 C2")
+        c3 = self.task("--depends-on", c2["id"], title="链尾 C3")
+        self.call("task", "cancel", c2["id"], "--rev", str(c2["rev"]), "--reason", "中段取消断开链路")
+        self.call("task", "advance", c1["id"], "--rev", str(c1["rev"]), "--blocker", "链头手动阻塞")
+        dash_prune = self.call("dashboard")["dag"]
+        stalled_by_id = {item["id"]: item for item in dash_prune["stalled_tasks"]}
+        self.assertEqual(stalled_by_id[c1["id"]]["impacted_downstream_count"], 0)
+        self.assertEqual(stalled_by_id[c3["id"]]["stall_reasons"], ["upstream_cancelled"])
+
+        # 4) closed-loop 同条 link 命令同时传 --depends-on 与 --remove-depends-on 仍拦截正常上游解绑
+        self._setup_closed_loop(target_branch="auto-dev", branch="feat-seed")
+        cl1 = self.task(title="闭环上游 L1")
+        cl_alt = self.task(title="闭环替换 L_ALT")
+        cl2 = self.task("--depends-on", cl1["id"], title="闭环下游 L2")
+        err_combo = self.invoke(
+            "task", "link", cl2["id"], "--rev", str(cl2["rev"]),
+            "--depends-on", cl_alt["id"], "--remove-depends-on", cl1["id"],
+            code=2, error="FORBIDDEN",
+        )
+        self.assertEqual(err_combo["error"]["reason"], "CLOSED_LOOP_UNLINK_FORBIDDEN")
+        self.invoke(
+            "task", "link", cl2["id"], "--rev", str(cl2["rev"]),
+            "--depends-on", cl1["id"], "--remove-depends-on", cl1["id"],
+            code=2, error="INVALID_INPUT",
+        )
+
+        # 5) 非 coding Pack（media）下 task advance --stage 同样受不可绕过依赖门禁阻断
+        if (ROOT / "packs/media/workflow.json").is_file():
+            shutil.copytree(ROOT / "packs/media", self.root / "packs/media", dirs_exist_ok=True)
+            self.call("init", "studio", "--pack", "media", "--no-repo")
+            m1 = self.call("--work", "studio", "task", "create", "--title", "媒体上游初稿")
+            m2 = self.call("--work", "studio", "task", "create", "--title", "媒体下游多平台", "--depends-on", m1["id"])
+            err_media = self.invoke(
+                "--work", "studio", "task", "advance", m2["id"], "--rev", str(m2["rev"]), "--stage", "reviewing",
+                code=4, error="INCOMPLETE",
+            )
+            self.assertEqual(err_media["error"]["reason"], "UPSTREAM_UNFINISHED")
+            # 非切阶段元信息更新不被阻断；人工解绑后允许推进阶段
+            adv_m2 = self.call("--work", "studio", "task", "advance", m2["id"], "--rev", str(m2["rev"]), "--decision", "记录排版意见")
+            unlinked_m2 = self.call("--work", "studio", "task", "link", m2["id"], "--rev", str(adv_m2["rev"]), "--remove-depends-on", m1["id"])
+            moved_m2 = self.call("--work", "studio", "task", "advance", m2["id"], "--rev", str(unlinked_m2["rev"]), "--stage", "reviewing")
+            self.assertEqual(moved_m2["status"], "reviewing")
+
+    def test_plan_show_dag_summary_not_truncated_beyond_50_mixed_links(self):
+        """回归验证 Bug #2：Plan 关联超过 50 条混合记录时，plan show.dag_summary 不受 referenced_by 前 50 条分页截断影响。"""
+        plan_id = self._confirmed_plan("超 50 条混合关联不截断方案")
+        # 先创建 4 个不同状态的 Task（时间较早，会被后续 55 条反馈挤出前 50 条混合反向引用）
+        t_done = self.call("task", "create", "--repo", "backend", "--type", "review",
+                           "--link", plan_id, "--title", "已完成任务", "--acceptance", "完成回归验证")
+        self.call("task", "complete", t_done["id"], "--rev", str(t_done["rev"]), "--conclusion", "done")
+        t_ready = self.call("task", "create", "--repo", "backend", "--type", "review",
+                            "--link", plan_id, "--title", "就绪任务", "--acceptance", "就绪任务验收")
+        t_blocked = self.call("task", "create", "--repo", "backend", "--type", "review",
+                              "--link", plan_id, "--depends-on", t_ready["id"], "--title", "阻塞任务", "--acceptance", "阻塞任务验收")
+        t_stalled = self.call("task", "create", "--repo", "backend", "--type", "review",
+                              "--link", plan_id, "--title", "停机任务", "--acceptance", "停机任务验收")
+        self.call("task", "advance", t_stalled["id"], "--rev", str(t_stalled["rev"]), "--blocker", "外部阻塞")
+
+        # 批量写入 55 条更新的关联 feedback 记录，确保按 updated DESC 排序时把上述 4 个早期 Task 全部挤出前 50 条
+        for i in range(55):
+            self.call("feedback", "record", "--title", f"混合关联反馈 {i:02d}", "--link", plan_id)
+
+        shown = self.call("plan", "show", plan_id)
+        # referenced_by 保持 50 条上限（不含被挤出的早期 Task），但 dag_summary 必须 100% 精确统计全部 4 个 Task
+        self.assertEqual(len(shown["referenced_by"]), 50)
+        ref_task_ids = {r["id"] for r in shown["referenced_by"] if r["kind"] == "task"}
+        self.assertEqual(ref_task_ids, set())
+
+        ds = shown["dag_summary"]
+        self.assertEqual(ds["total"], 4)
+        self.assertEqual(ds["done"], 1)
+        self.assertFalse(ds["all_done"])
+        self.assertEqual(ds["ready"], [t_ready["id"]])
+        self.assertEqual(ds["blocked"], [t_blocked["id"]])
+        self.assertEqual(ds["stalled"], [t_stalled["id"]])
+        self.assertTrue(ds["escalation_needed"])
+        self.assertEqual({n["id"] for n in ds["nodes"]}, {t_done["id"], t_ready["id"], t_blocked["id"], t_stalled["id"]})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,6 +1,6 @@
 ---
 name: wf-test
-description: "按变更范围执行单测、集成测试和静态校验。用于定向调试、排查测试失败、运行推送前门禁或核验指定提交的测试结果。"
+description: "测试与推送门禁：按变更范围与任务级别执行定向测试、轻量或完整门禁与静态校验。用于排查测试失败、运行推送前门禁或核验测试结果。"
 ---
 
 # 代码测试与推送门禁
@@ -12,8 +12,8 @@ description: "按变更范围执行单测、集成测试和静态校验。用于
 
 ## 执行
 
-- **开发期定向测试（快速反馈）**：按 `./wf env show guide` 与功能验证剧本（`./wf env show <alias> --topic index`）定位最小相关测试，用 `./wf env test <alias> <工作树>` 或业务仓定向命令快速复现与回归。定向测试不能替代最终门禁；需页面或端到端验收时，编译通过后按隔离边界与 `wf-verify-local` 并行。
-- **推送前完整门禁**：改动已提交且工作树干净时，运行 `./wf gate run <alias> <工作树> [测试参数]`（可与 `wf-code-review` 并行，或在已审后执行）。代码与测试范围未变化时可复用有效门禁凭据；同版重跑保留有效审查，失败仍阻塞交付。
+- **开发期定向测试（快速反馈）**：按 `./wf env show guide` 与功能验证剧本（`./wf env show <alias> --topic index`）定位最小相关测试；批量改完代码/测试先过编译检查（如 `test-compile`）一次清错，再用 `./wf env test <alias> <工作树>` 或业务仓定向命令快速复现与回归。定向测试不能替代最终门禁；需页面或端到端验收时，编译通过后按隔离边界与 `wf-verify` 并行。
+- **推送前门禁（按级别分层，避免小改动空等全量集成测）**：`light` 级任务在已声明 `lightTestPhases` 的仓允许 `./wf gate run <alias> <工作树> --unit-only` 快速通过本地门禁；`standard` 级任务（或未配置 `lightTestPhases` 的仓）在审查收敛后运行完整 `./wf gate run <alias> <工作树> [测试参数]`（可与剩余盲审并行）。若任务升级为 `standard`，历史轻量收据自动失效并要求补跑完整门禁。代码与测试范围未变化时可复用有效门禁凭据。
 - **失败定位与核验推送**：门禁失败时按返回的脱敏诊断（错误类型、测试类名、文件与行号、断言摘要）回到目标工作树查看测试报告或跑最小定向测试定位根因。查凭据用 `./wf gate check <alias> <工作树>`，获准推送后用 `./wf gate push <alias> <工作树> [--target <prefix>/<feature>]`（跨分支推送仅限 `branchPolicy.quickDeployPrefix` 配置的前缀，如 `debug/<kebab-case>`），禁止绕过门禁。
 
 ## 结果

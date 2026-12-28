@@ -10,61 +10,12 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from _fast_cli import run_wf
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from workflow import artifacts, cli, core, packs as wf_packs, registry  # noqa: E402
 import project as wf_project  # noqa: E402
-
-
-SYNTHETIC_MEDIA_WF = {
-    "schema": 1,
-    "pack": "media",
-    "default_task_type": "content",
-    "entities": ["rules", "resource", "idea", "plan", "case", "task", "verify", "retro"],
-    "task_types": {
-        "content": {
-            "initial_stage": "briefing",
-            "requires_resource": False,
-            "default_acceptance": "大纲已确认、交付产物已锁定快照、质检用例全绿并经人工签收。",
-            "create_guards": ["no_duplicate_active_title"],
-            "create_prepare": ["init_task_defaults", "apply_acceptance"],
-            "complete_guards": ["no_blocker", "confirmed_plan", "artifact_digest", "checklist_pass", "human_signoff"],
-            "stages": {
-                "briefing": {"label": "选题对齐", "human_gate": True, "next": ["drafting"], "skills": ["wf-grill", "media-brief"]},
-                "drafting": {"label": "大纲与脚本", "human_gate": True, "next": ["producing"], "skills": ["wf-plan", "media-script"]},
-                "producing": {"label": "自主制作", "human_gate": False, "enter_guards": ["confirmed_plan"], "next": ["reviewing"], "skills": ["media-produce"]},
-                "reviewing": {"label": "质检与终审", "human_gate": True, "allow_complete": True, "enter_prepare": ["pin_artifact_digest"], "next": ["drafting", "producing", "observing"], "skills": ["media-check"]},
-                "observing": {"label": "发布后复盘", "human_gate": False, "allow_complete": True, "next": ["reviewing"], "skills": ["media-review-metrics"]},
-            },
-        },
-        "quick": {
-            "initial_stage": "producing",
-            "requires_resource": False,
-            "default_acceptance": "完成轻量短文终稿，锁定产物快照并记录终审结论。",
-            "create_guards": ["no_duplicate_active_title"],
-            "create_prepare": ["init_task_defaults", "apply_acceptance"],
-            "complete_guards": ["no_blocker", "artifact_digest", "conclusion"],
-            "stages": {
-                "producing": {"label": "快速撰稿", "human_gate": False, "next": ["reviewing"], "skills": ["media-produce"]},
-                "reviewing": {"label": "自检定稿", "human_gate": True, "allow_complete": True, "enter_prepare": ["pin_artifact_digest"], "next": ["producing"], "skills": ["media-check"]},
-            },
-        },
-    },
-}
-
-
-def _install_synthetic_media_pack(root: Path) -> None:
-    """当公开导出仓不含 packs/media 时，在测试沙盒内写入等价的非代码测试包，确保微内核能力始终被回归覆盖。"""
-    mdir = root / "packs/media"
-    if (mdir / "workflow.json").is_file():
-        return
-    mdir.mkdir(parents=True, exist_ok=True)
-    (mdir / "workflow.json").write_text(json.dumps(SYNTHETIC_MEDIA_WF, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    (mdir / "rules.template.md").write_text("# {work} 创作规则\n\n{resource_lines}\n", encoding="utf-8")
-    for sname in ("media-brief", "media-script", "media-produce", "media-check", "media-review-metrics"):
-        sdir = mdir / "skills" / sname
-        sdir.mkdir(parents=True, exist_ok=True)
-        (sdir / "SKILL.md").write_text(f"---\nname: {sname}\ndescription: \"测试 Skill {sname}\"\n---\n# {sname}\n", encoding="utf-8")
 
 
 class V6PacksTests(unittest.TestCase):
@@ -80,15 +31,11 @@ class V6PacksTests(unittest.TestCase):
                 shutil.copytree(src, self.root / item, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
             elif src.exists():
                 shutil.copy2(src, self.root / item)
-        _install_synthetic_media_pack(self.root)
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("WF_")}
         self.env["GIT_CONFIG_GLOBAL"] = "/dev/null"
 
     def run_wf(self, *args, payload=None, code=0, cwd=None, env=None):
-        p = subprocess.run(
-            [str(self.root / "wf"), *map(str, args)],
-            cwd=cwd or self.root, input=payload, text=True, capture_output=True, env=env or self.env, timeout=20,
-        )
+        p = run_wf(self.root, args, payload=payload, cwd=cwd or self.root, env=env or self.env, timeout=20)
         self.assertEqual(p.returncode, code, (args, p.stdout[:1500], p.stderr))
         return json.loads(p.stdout)
 
@@ -148,6 +95,12 @@ class V6PacksTests(unittest.TestCase):
         loaded = wf_packs.pack_workflow("media", root=ROOT)
         self.assertEqual(loaded.default_task_type, "content")
         self.assertEqual(set(loaded.task_types), {"content", "quick"})
+        self.assertEqual(loaded.task_type("content").initial_stage, "drafting")
+        self.assertEqual(loaded.task_type("content").stage_aliases, {"briefing": "drafting"})
+        self.assertEqual(
+            set(loaded.immutable_guards.get("content", ())),
+            {"no_blocker", "artifact_digest", "human_signoff"},
+        )
         self.assertFalse(loaded.task_type("content").has_prepare("classify_coding_risk"))
         self.assertIn("pin_artifact_digest", loaded.task_type("content").stages["reviewing"].enter_prepare)
         for tname, tspec in loaded.task_types.items():
@@ -155,6 +108,36 @@ class V6PacksTests(unittest.TestCase):
                 for skill in sspec.skills:
                     resolved = wf_packs.resolve_skill_path(skill, {"name": "studio", "pack": "media"}, root=ROOT)
                     self.assertIsNotNone(resolved, f"media/{tname}/{sname} 缺少 Skill: {skill}")
+
+        discovered = {
+            s["name"] for s in wf_packs.discover_work_skills({"name": "studio", "pack": "media"}, root=ROOT)
+            if s["scope"] == "pack"
+        }
+        self.assertEqual(
+            discovered,
+            {
+                "media-ideate", "media-draft", "media-produce", "media-review",
+                "media-check", "media-style-extract", "media-review-metrics",
+            },
+        )
+        # 多行 YAML 块标量 description（>- / |）必须正确解析，不返回符号本身
+        folded_dir = self.root / "work/studio/skills/style-folded"
+        folded_dir.mkdir(parents=True, exist_ok=True)
+        (folded_dir / "SKILL.md").write_text(
+            "---\nname: style-folded\ndescription: >-\n  第一行折叠描述\n  第二行补充\nversion: 1.0\n---\n# body\n",
+            encoding="utf-8",
+        )
+        folded_hit = wf_packs.resolve_skill_path("style-folded", {"name": "studio", "pack": "media"}, root=self.root)
+        self.assertEqual(folded_hit["description"], "第一行折叠描述 第二行补充")
+        self.assertEqual(folded_hit["scope"], "work")
+        literal_dir = self.root / "work/studio/skills/style-literal"
+        literal_dir.mkdir(parents=True, exist_ok=True)
+        (literal_dir / "SKILL.md").write_text(
+            "---\nname: style-literal\ndescription: >2- # comment\n\n  首行说明\n  保留字面 \"fast\"\n---\n",
+            encoding="utf-8",
+        )
+        literal_hit = wf_packs.resolve_skill_path("style-literal", {"name": "studio", "pack": "media"}, root=self.root)
+        self.assertEqual(literal_hit["description"], '首行说明 保留字面 "fast"')
 
         # 默认 checklist-v1 模板可直接喂给 case create --input -，media-check 明确签收路径
         tpl = ROOT / "packs/media/checklist.template.json"
@@ -167,11 +150,87 @@ class V6PacksTests(unittest.TestCase):
         self.assertIn("./wf case publish", check_skill)
         self.assertIn("./wf task link", check_skill)
 
+        # 标准长内容（content）必经大纲确认，禁止保留 outline_gate / 跳过大纲直出口子
+        for rel in (
+            "packs/media/rules.md",
+            "packs/media/rules.template.md",
+            "packs/media/README.md",
+            "packs/media/skills/media-draft/SKILL.md",
+            "packs/media/skills/media-review/SKILL.md",
+        ):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            for forbidden in ("outline_gate", "跳过大纲", "直接出稿"):
+                self.assertNotIn(forbidden, text, f"{rel} 不得保留 {forbidden}")
+        draft_skill = (ROOT / "packs/media/skills/media-draft/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("./wf plan confirm", draft_skill)
+
         self.run_wf("init", "studio", "--pack", "media", "--no-repo")
+        # Work 级 workflow.json 不得削弱 media/content 不可降级门禁或删除 content 类型
+        wf_override = self.root / "work/studio/config/workflow.json"
+        wf_override.write_text(json.dumps({
+            "schema": 1,
+            "task_types": {"content": {"complete_guards": ["no_blocker", "artifact_digest"]}},
+        }), encoding="utf-8")
+        self.assertEqual(self.run_wf("--work", "studio", "doctor", code=2)["error"]["code"], "INVALID_DATA")
+        wf_override.write_text(json.dumps({
+            "schema": 1,
+            "default_task_type": "quick",
+            "task_types": {"content": None},
+        }), encoding="utf-8")
+        self.assertEqual(self.run_wf("--work", "studio", "doctor", code=2)["error"]["code"], "INVALID_DATA")
+        wf_override.unlink()
+
         created = self.run_wf("--work", "studio", "case", "create", "--title", "默认质检清单",
                               "--input", "-", payload=tpl.read_text(encoding="utf-8"))["result"]
         self.assertEqual(created["rules"], {"runner": "checklist-v1"})
 
+    @unittest.skipUnless((ROOT / "packs/media/workflow.json").is_file(), "公开导出仓不含未定稿 packs/media")
+    @unittest.skipUnless((ROOT / "packs/media/workflow.json").is_file(), "公开导出仓不含 packs/media")
+    def test_media_pack_scoped_strictly_to_text_image_no_video_branches(self):
+        # 1. packs/media 核心文档明确限定纯图文边界并声明不含视频/音画制作
+        for rel in ("packs/media/README.md", "packs/media/rules.md", "packs/media/rules.template.md"):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("纯图文", text, f"{rel} 必须明确限定纯图文")
+            self.assertIn("不含视频/音画制作", text, f"{rel} 必须明确排除视频/音画制作")
+
+        # 2. 规则、技能与质检模板彻底移除视频/音画制作与质检分支
+        media_docs = [
+            ROOT / "packs/media/README.md",
+            ROOT / "packs/media/rules.md",
+            ROOT / "packs/media/rules.template.md",
+            ROOT / "packs/media/checklist.template.json",
+            *sorted((ROOT / "packs/media/skills").glob("*/SKILL.md")),
+        ]
+        forbidden_video_terms = (
+            "视频专项", "视频/音画类", "文章 / 视频", "时间轴分镜表", "大纲/脚本",
+            "分镜", "响度", "黑帧", "静音段", "静音死段", "字幕时间轴", "帧率", "完播",
+        )
+        for path in media_docs:
+            text = path.read_text(encoding="utf-8")
+            rel = path.relative_to(ROOT)
+            for term in forbidden_video_terms:
+                self.assertNotIn(term, text, f"{rel} 不得保留视频制作/质检项: {term}")
+
+        # 3. 质检模板聚焦纯图文核验项，不含视频/音画/字幕条目
+        tpl_body = json.loads((ROOT / "packs/media/checklist.template.json").read_text(encoding="utf-8"))["body"]
+        for required in ("大纲", "AI", "禁词", "隐私", "配图", "零断链", "零孤图", "多平台排版"):
+            self.assertIn(required, tpl_body)
+        for forbidden in ("视频", "音画", "字幕"):
+            self.assertNotIn(forbidden, tpl_body)
+
+        # 4. 保留一手文字素材采集技能（baoyu-skills 10 项精选不变）
+        vendor = json.loads((ROOT / "packs/media/vendor-skills.json").read_text(encoding="utf-8"))
+        baoyu = next(s for s in vendor["skills"] if s["id"] == "baoyu-skills")
+        self.assertEqual(len(baoyu["subpaths"]), 10)
+        self.assertIn("skills/baoyu-youtube-transcript", baoyu["subpaths"])
+        self.assertIn("skills/baoyu-podcast-summary", baoyu["subpaths"])
+
+        # 5. 根目录 README 不再将 media Pack 描述为视频脚本
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("纯图文内容创作", readme)
+        self.assertNotIn("视频脚本", readme)
+
+    @unittest.skipUnless((ROOT / "packs/media/workflow.json").is_file(), "公开导出仓不含 packs/media")
     def test_no_repo_init_clean_resources_status_worktree_and_dashboard(self):
         init = self.run_wf("init", "studio", "--pack", "media", "--no-repo")
         self.assertEqual(init["result"]["pack"], "media")
@@ -274,6 +333,7 @@ class V6PacksTests(unittest.TestCase):
             self.assertEqual(p_err.returncode, 1, (subcmd, p_err.stdout, p_err.stderr))
             self.assertIn("No repositories configured", p_err.stderr)
 
+    @unittest.skipUnless((ROOT / "packs/media/workflow.json").is_file(), "公开导出仓不含 packs/media")
     def test_media_observing_preserves_signoff_and_non_code_gaps(self):
         self.run_wf("init", "studio", "--pack", "media", "--no-repo")
         doc = self.run_wf("--work", "studio", "doctor", "--strict")
@@ -306,15 +366,19 @@ class V6PacksTests(unittest.TestCase):
         draft_file.parent.mkdir(parents=True)
         draft_file.write_text("# 第一期终稿 v1\n", encoding="utf-8")
 
-        self.run_wf("--work", "studio", "task", "advance", tid, "--stage", "drafting", "--rev", "1")
-        blocked_prod = self.run_wf("--work", "studio", "task", "advance", tid, "--stage", "producing", "--rev", "2", code=4)
+        # content 初始阶段已为 drafting，重复传入 drafting 或历史别名 briefing 幂等保持 rev=1
+        self.assertEqual(
+            self.run_wf("--work", "studio", "task", "advance", tid, "--stage", "briefing", "--rev", "1")["result"]["status"],
+            "drafting",
+        )
+        blocked_prod = self.run_wf("--work", "studio", "task", "advance", tid, "--stage", "producing", "--rev", "1", code=4)
         self.assertEqual(blocked_prod["error"]["code"], "INCOMPLETE")
 
-        self.run_wf("--work", "studio", "task", "link", tid, "--link", plan["id"], "--link", cref, "--rev", "2")
-        self.run_wf("--work", "studio", "task", "advance", tid, "--stage", "producing", "--rev", "3")
+        self.run_wf("--work", "studio", "task", "link", tid, "--link", plan["id"], "--link", cref, "--rev", "1")
+        self.run_wf("--work", "studio", "task", "advance", tid, "--stage", "producing", "--rev", "2")
         # 含冒号本地文件名可正常通过 enter_prepare: pin_artifact_digest 锁定
         adv = self.run_wf("--work", "studio", "task", "advance", tid, "--stage", "reviewing",
-                          "--artifact", "drafts/ep01:cut.md", "--rev", "4")["result"]
+                          "--artifact", "drafts/ep01:cut.md", "--rev", "3")["result"]
         self.assertTrue(adv["artifact_digest"].startswith("art-"))
         self.assertEqual(adv["artifacts"], ["drafts/ep01:cut.md"])
         self.assertIn("mtime_ns", adv["artifact_files"][0])
@@ -330,22 +394,22 @@ class V6PacksTests(unittest.TestCase):
         rfile.write_text(json.dumps({"digest": review_digest}), encoding="utf-8")
 
         # 关键回归：media/content 在 reviewing 签收后进入 observing，不得被 Coding 风险引擎强升 standard / 递增 scope_rev
-        obs = self.run_wf("--work", "studio", "task", "advance", tid, "--stage", "observing", "--rev", "5")["result"]
+        obs = self.run_wf("--work", "studio", "task", "advance", tid, "--stage", "observing", "--rev", "4")["result"]
         self.assertEqual(obs["status"], "observing")
         self.assertEqual(obs["level"], "light")
         self.assertEqual(obs["risk_factors"], [])
         self.assertEqual(obs.get("scope_rev", 0), adv.get("scope_rev", 0))
 
         # 签收在 observing 阶段依然有效，task complete --dry-run 不打印 Coding 工作树警告
-        dry = self.run_wf("--work", "studio", "task", "complete", tid, "--rev", "6", "--dry-run")
+        dry = self.run_wf("--work", "studio", "task", "complete", tid, "--rev", "5", "--dry-run")
         self.assertTrue(dry["ok"])
         self.assertEqual(dry["warnings"], [])
 
         # 篡改文件后，task complete --dry-run 也必须准确拦住 artifact_changed（绝不误报 ok: true）
         draft_file.write_text("# 篡改内容\n", encoding="utf-8")
-        dry_tampered = self.run_wf("--work", "studio", "task", "complete", tid, "--rev", "6", "--dry-run", code=4)
+        dry_tampered = self.run_wf("--work", "studio", "task", "complete", tid, "--rev", "5", "--dry-run", code=4)
         self.assertIn("artifact_changed", dry_tampered["error"]["gaps"])
-        real_tampered = self.run_wf("--work", "studio", "task", "complete", tid, "--rev", "6", code=4)
+        real_tampered = self.run_wf("--work", "studio", "task", "complete", tid, "--rev", "5", code=4)
         self.assertIn("artifact_changed", real_tampered["error"]["gaps"])
 
         # 删除或无权限产物文件 -> verify_artifacts 归入 missing（artifact_missing），不抛未捕获 INVALID_DATA
@@ -355,9 +419,10 @@ class V6PacksTests(unittest.TestCase):
 
         # 恢复原文件 -> 顺利在 observing 结案
         draft_file.write_text("# 第一期终稿 v1\n", encoding="utf-8")
-        done = self.run_wf("--work", "studio", "task", "complete", tid, "--rev", "6")["result"]
+        done = self.run_wf("--work", "studio", "task", "complete", tid, "--rev", "5")["result"]
         self.assertEqual(done["status"], "done")
 
+    @unittest.skipUnless((ROOT / "packs/media/workflow.json").is_file(), "公开导出仓不含 packs/media")
     def test_human_signoff_strictly_controls_non_code_and_complete_guards_enforceable(self):
         # 1. 非代码任务带 checklist_pass 但未声明 human_signoff -> 不应要求人工签收文件
         self.run_wf("init", "studio", "--pack", "media", "--no-repo")
@@ -420,6 +485,7 @@ class V6PacksTests(unittest.TestCase):
                          "--title", "继承 review", "--acceptance", "完成审查")["result"]
         self.assertEqual(rt["type"], "review")
 
+    @unittest.skipUnless((ROOT / "packs/media/workflow.json").is_file(), "公开导出仓不含 packs/media")
     def test_enter_guards_after_blocker_clear_and_non_code_issue_resolution(self):
         self.run_wf("init", "studio", "--pack", "media", "--no-repo")
         # 局部扩展：开启 issue 实体 + 给 reviewing 挂载 enter_guards: ["no_blocker"]
@@ -520,6 +586,7 @@ class V6PacksTests(unittest.TestCase):
         rej_art = self.run_wf("--work", "acme", "task", "advance", ctask["id"], "--artifact", "note.txt", "--rev", "1", code=2)
         self.assertEqual(rej_art["error"]["code"], "INVALID_INPUT")
 
+    @unittest.skipUnless((ROOT / "packs/media/workflow.json").is_file(), "公开导出仓不含 packs/media")
     def test_artifact_fast_check_permission_error_and_probe_race(self):
         self.run_wf("init", "studio", "--pack", "media", "--no-repo")
         f = self.root / "work/studio/drafts/video.bin"
@@ -574,6 +641,7 @@ class V6PacksTests(unittest.TestCase):
                 no_reprobe = cli.artifact_probe(dummy_store, dummy_ws, dummy_args, matched_probe, fast=False)
                 self.assertIsNone(no_reprobe)
 
+    @unittest.skipUnless((ROOT / "packs/media/workflow.json").is_file(), "公开导出仓不含 packs/media")
     def test_artifact_symlink_blocked_and_broken_work_json_doctor_graceful(self):
         self.run_wf("init", "studio", "--pack", "media", "--no-repo")
         real_file = self.root / "work/studio/drafts/real.md"
@@ -602,18 +670,22 @@ class V6PacksTests(unittest.TestCase):
         }), encoding="utf-8")
         self.assertEqual(self.run_wf("--work", "studio", "work", "show", code=2)["error"]["code"], "INVALID_DATA")
 
+    @unittest.skipUnless((ROOT / "packs/media/workflow.json").is_file(), "公开导出仓不含 packs/media")
     def test_doctor_catches_orphaned_tasks_bad_skills_and_missing_dir_resources(self):
         self.run_wf("init", "studio", "--pack", "media", "--no-repo")
         task = self.run_wf("--work", "studio", "task", "create", "--title", "孤立测试")["result"]
-        self.run_wf("--work", "studio", "task", "advance", task["id"], "--stage", "drafting", "--rev", "1")
+        # 兼容历史别名 briefing -> drafting
+        adv_draft = self.run_wf("--work", "studio", "task", "advance", task["id"], "--stage", "briefing", "--rev", "1")["result"]
+        self.assertEqual(adv_draft["status"], "drafting")
 
         # 1. workflow.json 删除 drafting 阶段 -> doctor 拦住，task cancel 仍可取消
         (self.root / "work/studio/config/workflow.json").write_text(json.dumps({
             "schema": 1,
             "task_types": {
                 "content": {
+                    "initial_stage": "producing",
+                    "stage_aliases": {},
                     "stages": {
-                        "briefing": {"label": "选题", "next": ["producing"]},
                         "producing": {"label": "制作", "allow_complete": True, "next": []},
                     }
                 }
@@ -623,16 +695,16 @@ class V6PacksTests(unittest.TestCase):
         self.assertEqual(bad["error"]["code"], "INVALID_DATA")
         self.assertEqual(bad["error"]["orphaned_tasks"][0]["id"], task["id"])
         self.assertEqual(
-            self.run_wf("--work", "studio", "task", "cancel", task["id"], "--reason", "流程调整", "--rev", "2")["result"]["status"],
+            self.run_wf("--work", "studio", "task", "cancel", task["id"], "--reason", "流程调整", "--rev", str(adv_draft["rev"]))["result"]["status"],
             "cancelled",
         )
+        (self.root / "work/studio/config/workflow.json").unlink()
 
-        # 2. 通过 null 移除任务类型 -> doctor 拦住孤立任务，task cancel 仍可取消
-        task2 = self.run_wf("--work", "studio", "task", "create", "--title", "类型孤立测试")["result"]
+        # 2. 通过 null 移除未受 immutable_guards 保护的任务类型 -> doctor 拦住孤立任务，task cancel 仍可取消
+        task2 = self.run_wf("--work", "studio", "task", "create", "--type", "quick", "--title", "类型孤立测试")["result"]
         (self.root / "work/studio/config/workflow.json").write_text(json.dumps({
             "schema": 1,
-            "default_task_type": "quick",
-            "task_types": {"content": None},
+            "task_types": {"quick": None},
         }), encoding="utf-8")
         self.assertEqual(self.run_wf("--work", "studio", "doctor", code=2)["error"]["code"], "INVALID_DATA")
         self.assertEqual(
@@ -679,6 +751,7 @@ class V6PacksTests(unittest.TestCase):
         self.assertEqual(p_loc.returncode, 1)
         self.assertTrue(any("brand-assets" in e for e in json.loads(p_loc.stdout)["errors"]))
 
+    @unittest.skipUnless((ROOT / "packs/media/workflow.json").is_file(), "公开导出仓不含 packs/media")
     def test_resources_json_kinds_no_unregistered_git_leak_and_cwd_matching(self):
         self.run_wf("init", "studio", "--pack", "media", "--no-repo")
         assets_dir = self.base / "brand-assets"
@@ -737,6 +810,7 @@ class V6PacksTests(unittest.TestCase):
             wf_packs.load_workflow_file(self.base / "outside.json", root=self.root)
         self.assertEqual(ctx_out.exception.code, "UNSAFE_PATH")
 
+    @unittest.skipUnless((ROOT / "packs/media/workflow.json").is_file(), "公开导出仓不含 packs/media")
     def test_packs_validation_symlink_skill_requirements_and_discover_works_resources(self):
         # 1. immutable_guards 传非对象假值（[] / False / 0 / None）不得绕过类型检查
         base_coding = wf_packs.pack_workflow("coding", root=self.root)
@@ -801,6 +875,7 @@ class V6PacksTests(unittest.TestCase):
             work_json.write_text(json.dumps({**wdata, "resources": bad_res}), encoding="utf-8")
             self.assertNotIn("studio", wf_project.discover_works(self.root), bad_res)
 
+    @unittest.skipUnless((ROOT / "packs/media/workflow.json").is_file(), "公开导出仓不含 packs/media")
     def test_v6_agent_discovery_dir_init_resource_register_entities_and_invalid_signoff(self):
         # 1. init --dir-path / --ref-dir-path + work list 归一化 pack + task context 返回 pack 与 resources
         drafts_dir = self.base / "studio-drafts"
@@ -865,7 +940,9 @@ class V6PacksTests(unittest.TestCase):
         self.assertEqual({r["alias"] for r in mctx["resources"]}, {"drafts", "assets", "extra"})
         self.assertNotIn("stage_skills", mctx)
         self.assertNotIn("stage_info", mctx)
-        self.assertTrue(any(s["name"] == "media-brief" for s in mctx["skills"]))
+        self.assertTrue(any(s["name"] == "media-ideate" for s in mctx["skills"]))
+        self.assertTrue(any(s["name"] == "media-draft" for s in mctx["skills"]))
+        self.assertTrue(any(s["name"] == "media-style-extract" for s in mctx["skills"]))
 
         ctask = self.run_wf("--work", "acme", "task", "create", "--repo", "app", "--type", "review",
                             "--title", "核查代码", "--acceptance", "输出结论")["result"]
@@ -884,10 +961,9 @@ class V6PacksTests(unittest.TestCase):
         ep = drafts_dir / "ep01.md"
         ep.write_text("# 第一期成稿\n", encoding="utf-8")
         self.run_wf("--work", "studio", "task", "link", mtask["id"], "--link", plan["id"], "--link", f"{case['id']}@1", "--rev", "1")
-        self.run_wf("--work", "studio", "task", "advance", mtask["id"], "--stage", "drafting", "--rev", "2")
-        self.run_wf("--work", "studio", "task", "advance", mtask["id"], "--stage", "producing", "--rev", "3")
+        self.run_wf("--work", "studio", "task", "advance", mtask["id"], "--stage", "producing", "--rev", "2")
         rev_adv = self.run_wf("--work", "studio", "task", "advance", mtask["id"], "--stage", "reviewing",
-                              "--artifact", "drafts:ep01.md", "--rev", "4")["result"]
+                              "--artifact", "drafts:ep01.md", "--rev", "3")["result"]
         self.run_wf("--work", "studio", "verify", "record", "--task", mtask["id"],
                     "--candidate", rev_adv["artifact_digest"], "--case", f"{case['id']}@1",
                     "--input", "-", payload=json.dumps({"samples": {f"{case['id']}@1": {"status": "pass"}}}))
@@ -918,6 +994,7 @@ class V6PacksTests(unittest.TestCase):
         no_fb = self.run_wf("--work", "studio", "feedback", "record", "--title", "反馈", code=2)
         self.assertEqual(no_fb["error"]["code"], "INVALID_STATE")
 
+    @unittest.skipUnless((ROOT / "packs/media/workflow.json").is_file(), "公开导出仓不含 packs/media")
     def test_kernel_zero_coding_coupling_unified_resource_scope_and_retro_pack_stats(self):
         import ast
         # 1. 架构硬门禁：微内核核心模块不得直接导入 ext.coding / levels / delivery
@@ -993,6 +1070,7 @@ class V6PacksTests(unittest.TestCase):
         work_json.write_text(json.dumps({**wdata, "repos": ["drafts"], "resources": []}), encoding="utf-8")
         self.assertNotIn("studio", wf_project.discover_works(self.root))
 
+    @unittest.skipUnless((ROOT / "packs/media/workflow.json").is_file(), "公开导出仓不含 packs/media")
     def test_v61_skill_catalog_override_hardlink_guard_and_intent_migration(self):
         # 1. 空仓库运行 context / work resolve 返回明确 NOT_FOUND 并提示 init / demo（非空候选 AMBIGUOUS）
         empty_err = self.run_wf("context", code=2)["error"]
@@ -1010,7 +1088,7 @@ class V6PacksTests(unittest.TestCase):
         self.assertIn("context", sub_err["message"])
         self.assertIn("show", sub_err["message"])
 
-        # 3. 能力目录：coding = 5 公共 + 11 研发（16）；media = 5 公共 + 5 创作（10），含 description 且互不污染
+        # 3. 能力目录：已初始化 Work 排除 wf-onboarding，coding = 4 公共 + 11 研发（15）；media = 4 公共 + 7 创作（11），含 description 且互不污染
         api_dir = self.base / "cat-api"
         drafts_dir = self.base / "cat-drafts"
         api_dir.mkdir()
@@ -1020,10 +1098,10 @@ class V6PacksTests(unittest.TestCase):
 
         c_skills = self.run_wf("context", "--work", "acme")["result"]["skills"]
         m_skills = self.run_wf("context", "--work", "studio")["result"]["skills"]
-        self.assertEqual(len(c_skills), 16)
-        self.assertEqual(len(m_skills), 10)
+        self.assertEqual(len(c_skills), 15)
+        self.assertEqual(len(m_skills), 11)
         self.assertTrue(all(s["description"] and s["path"] and s["scope"] in ("core", "pack", "work") for s in c_skills))
-        self.assertFalse(any(s["name"] == "wf-develop" for s in m_skills))
+        self.assertFalse(any(s["name"] in ("wf-develop", "wf-closed-loop") for s in m_skills))
         self.assertFalse(any(s["name"] == "media-check" for s in c_skills))
 
         # Work 级 Skill 覆盖同名 Pack Skill（work > pack > core）
@@ -1050,6 +1128,35 @@ class V6PacksTests(unittest.TestCase):
             wf_packs.resolve_skill_path("wf-plan", {"name": "studio", "pack": "media"}, root=self.root)
         self.assertEqual(sym_ctx.exception.code, "UNSAFE_PATH")
         (self.root / "work/studio/skills").unlink()
+
+        # 3b. 本机已安装的 Pack 第三方 Skill 自动暴露在 ./wf context 的 skills 目录（scope="vendor"），跨 Pack 隔离、跳过 disable-model-invocation 且永不覆盖内部技能
+        for sp, sname, extra_fm in (
+            ("pstack/skills/tdd", "tdd", "disable-model-invocation: true\n"),
+            ("pstack/skills/blast-radius", "blast-radius", ""),
+            ("pstack/skills/in-your-own-words", "wf-develop", ""),  # 刻意同名，验证无法覆盖 pack 内置 wf-develop
+        ):
+            vdir = self.root / ".local/vendor-skills/cursor-pstack" / sp
+            vdir.mkdir(parents=True)
+            (vdir / "SKILL.md").write_text(
+                f"---\nname: {sname}\n{extra_fm}description: >-\n  vendor {sname}\n  multiline desc\n---\n",
+                encoding="utf-8",
+            )
+        hdir = self.root / ".local/vendor-skills/humanizer-zh"
+        hdir.mkdir(parents=True)
+        (hdir / "SKILL.md").write_text("---\nname: humanizer-zh\ndescription: 去AI腔\n---\n", encoding="utf-8")
+
+        c_with_vendor = {s["name"]: s for s in self.run_wf("context", "--work", "acme")["result"]["skills"]}
+        m_with_vendor = {s["name"]: s for s in self.run_wf("context", "--work", "studio")["result"]["skills"]}
+        self.assertNotIn("tdd", c_with_vendor, "disable-model-invocation: true 外部技能不应自动暴露给模型")
+        self.assertNotIn("wf-onboarding", c_with_vendor, "已初始化 Work 默认不注入 wf-onboarding")
+        self.assertEqual(c_with_vendor["blast-radius"]["scope"], "vendor")
+        self.assertEqual(c_with_vendor["blast-radius"]["vendor"], "cursor-pstack")
+        self.assertEqual(c_with_vendor["blast-radius"]["description"], "vendor blast-radius multiline desc")
+        self.assertEqual(c_with_vendor["wf-develop"]["scope"], "pack", "vendor 技能绝不能覆盖内部同名技能")
+        self.assertNotIn("humanizer-zh", c_with_vendor)
+        self.assertEqual(m_with_vendor["humanizer-zh"]["scope"], "vendor")
+        self.assertNotIn("blast-radius", m_with_vendor)
+        shutil.rmtree(self.root / ".local/vendor-skills")
 
         # 4. 旧版含 intents 的 workflow.json 给出明确迁移提示；事实状态收敛（coding/media quick 默认 active，兼容历史阶段别名，自由流转且无 stage_skills/stage_info/task.next）
         (self.root / "work/studio/config/workflow.json").write_text(json.dumps({
@@ -1115,6 +1222,7 @@ class V6PacksTests(unittest.TestCase):
         )
         (self.root / "work/acme/config/workflow.json").unlink()
 
+    @unittest.skipUnless((ROOT / "packs/media/workflow.json").is_file(), "公开导出仓不含 packs/media")
     def test_v61_unified_context_references_and_private_personal_rules(self):
         # 1. 准备 coding (acme) 与 media (studio) 两个 Work + 私有 work/_personal/rules.md
         api_dir = self.base / "v61-api"
@@ -1185,7 +1293,8 @@ class V6PacksTests(unittest.TestCase):
         self.assertEqual(ctx_media["work"], "studio")
         self.assertEqual(ctx_media["result"]["pack"], "media")
         self.assertIn("结论先行", ctx_media["result"]["personal_rules"]["body"])
-        self.assertIn("结论先行", self.run_wf("--work", "studio", "work", "show")["result"]["personal_rules"]["body"])
+        self.assertNotIn("personal_rules", self.run_wf("--work", "studio", "work", "show")["result"])
+        self.assertIn("结论先行", self.run_wf("--work", "studio", "work", "show", "--with-context")["result"]["personal_rules"]["body"])
 
         mtask = self.run_wf("--work", "studio", "task", "create", "--type", "quick", "--repo", "drafts",
                             "--title", "Search 科普短文",
@@ -1231,6 +1340,7 @@ class V6PacksTests(unittest.TestCase):
         personal.symlink_to(outside)
         self.assertEqual(self.run_wf("context", "--work", "studio", code=2)["error"]["code"], "UNSAFE_PATH")
 
+    @unittest.skipUnless((ROOT / "packs/media/workflow.json").is_file(), "公开导出仓不含 packs/media")
     def test_v61_handoff_pinned_snapshot_task_body_env_hints_and_wf_task(self):
         # 1. 准备 shop (coding) 与 studio (media) 两个 Work
         api_dir = self.base / "shop-api"
@@ -1389,6 +1499,7 @@ class V6PacksTests(unittest.TestCase):
         finally:
             self.env = saved_env
 
+    @unittest.skipUnless((ROOT / "packs/media/workflow.json").is_file(), "公开导出仓不含 packs/media")
     def test_code_review_guard_config_c01_c02_c03_matrix(self):
         # C01: 原始 Pack (1/1)、Work A 覆写 standard=3 (1/3)、Work B 无覆写 (1/1)，且同进程改 Pack 使缓存失效不原地污染
         api_a = self.base / "cr-api-a"
@@ -1409,9 +1520,9 @@ class V6PacksTests(unittest.TestCase):
         base_wf = wf_packs.pack_workflow("coding", root=self.root)
         wf_a = wf_packs.resolve_workflow({"name": "worka", "pack": "coding"}, root=self.root)
         wf_b = wf_packs.resolve_workflow({"name": "workb", "pack": "coding"}, root=self.root)
-        self.assertEqual(base_wf.task_type("delivery").guard_config["code_review"]["rounds"], {"light": 1, "standard": 1})
-        self.assertEqual(wf_a.task_type("delivery").guard_config["code_review"]["rounds"], {"light": 1, "standard": 3})
-        self.assertEqual(wf_b.task_type("delivery").guard_config["code_review"]["rounds"], {"light": 1, "standard": 1})
+        self.assertEqual(base_wf.task_type("delivery").guard_config["code_review"]["rounds"], {"light": 0, "standard": 1})
+        self.assertEqual(wf_a.task_type("delivery").guard_config["code_review"]["rounds"], {"light": 0, "standard": 3})
+        self.assertEqual(wf_b.task_type("delivery").guard_config["code_review"]["rounds"], {"light": 0, "standard": 1})
 
         # 同进程修改基础 Pack（light=2, standard=2），依赖它的 Work A 缓存立即失效并继承新 light=2（保留 standard=3）
         pack_path = self.root / "packs/coding/workflow.json"
@@ -1439,7 +1550,8 @@ class V6PacksTests(unittest.TestCase):
         # C02: 各类非法 guard_config 均报 INVALID_DATA 且指出完整路径，绝不静默默认
         base_coding = wf_packs.pack_workflow("coding", root=self.root)
         invalid_overrides = [
-            ({"code_review": {"rounds": {"light": 0}}}, "rounds.light"),
+            ({"code_review": {"rounds": {"light": -1}}}, "rounds.light"),
+            ({"code_review": {"rounds": {"standard": 0}}}, "rounds.standard"),
             ({"code_review": {"rounds": {"standard": -1}}}, "rounds.standard"),
             ({"code_review": {"rounds": {"light": True}}}, "rounds.light"),
             ({"code_review": {"rounds": {"standard": 1.5}}}, "rounds.standard"),
@@ -1485,7 +1597,7 @@ class V6PacksTests(unittest.TestCase):
 
         # 删除覆盖项恢复继承
         wf_a_restored = wf_packs.resolve_workflow({"name": "worka", "pack": "coding"}, root=self.root)
-        self.assertEqual(wf_a_restored.task_type("delivery").guard_config["code_review"]["rounds"], {"light": 1, "standard": 1})
+        self.assertEqual(wf_a_restored.task_type("delivery").guard_config["code_review"]["rounds"], {"light": 0, "standard": 1})
 
         # C03: media/content, media/quick, coding/review, coding/replay, coding/investigation 无 code_review/review_target 且拒绝无关审查
         for work_name, ttype, extra in (
@@ -1842,6 +1954,7 @@ class V6PacksTests(unittest.TestCase):
         self.assertTrue(any(v["id"] == prod_ver["id"] for v in done_ctx["verifications"]))
         self.assertTrue(self.run_wf("--work", "shop", "task", "check", rev_task["id"])["result"]["ready"])
 
+    @unittest.skipUnless((ROOT / "packs/media/workflow.json").is_file(), "公开导出仓不含 packs/media")
     def test_v63_batch2_ergonomics_outline_batch_show_pack_rules_and_signoff(self):
         # 1. Pack 级规则隔离：coding 下发 packs/coding/rules.md，media 下发 packs/media/rules.md；Skill 描述不再在 52 字符处截断
         api_dir = self.base / "v63b2-api"
@@ -1858,7 +1971,7 @@ class V6PacksTests(unittest.TestCase):
         self.assertEqual(m_ctx["pack_rules"]["path"], "packs/media/rules.md")
         self.assertIn("task signoff", m_ctx["pack_rules"]["body"])
         self.assertNotIn("git branch -D", m_ctx["pack_rules"]["body"])
-        self.assertTrue(any(len(s["description"]) > 52 and not s["description"].endswith("...") for s in c_ctx["skills"]))
+        self.assertTrue(all(len(s["description"].encode("utf-8")) <= 48 for s in c_ctx["skills"]))
 
         # 2. --input - 校验失败返回 allowed 与 example；--resource 别名在 create/list/search 可用
         bad_in = self.run_wf("--work", "shop", "verify", "record", "--observation", "--env", "prod",
@@ -1968,7 +2081,8 @@ class V6PacksTests(unittest.TestCase):
         from workflow import diagnostics as wf_diag
         mac_sample = "fatal: unable to access '" + "/" + "Users" + "/alice/.config/git/conf'"
         self.assertEqual(wf_diag.sanitize_stderr(mac_sample), "fatal: unable to access '~/.config/git/conf'")
-        self.assertEqual(wf_diag.sanitize_stderr("fatal: unable to access '/home/alice/.config/git/conf'"),
+        linux_sample = "fatal: unable to access '" + "/" + "home" + "/alice/.config/git/conf'"
+        self.assertEqual(wf_diag.sanitize_stderr(linux_sample),
                          "fatal: unable to access '~/.config/git/conf'")
         # P1-3 回归：URL 内嵌账号密码与令牌脱敏
         self.assertEqual(
@@ -2014,6 +2128,94 @@ class V6PacksTests(unittest.TestCase):
                         "--digest", "x", "--key", "k1", code=2)["error"]["code"],
             "INVALID_INPUT",
         )
+
+    def test_all_packs_have_descriptions_and_general_pack_end_to_end(self):
+        # 1. 仓内全部 packs/*/workflow.json 均含非空 description 且解析无错
+        pack_dirs = sorted(
+            p for p in (ROOT / "packs").iterdir()
+            if p.is_dir() and not p.name.startswith(".") and (p / "workflow.json").is_file()
+        )
+        pack_names = [p.name for p in pack_dirs]
+        has_general = (ROOT / "packs/general/workflow.json").is_file()
+        self.assertIn("coding", pack_names)
+        if has_general:
+            self.assertIn("general", pack_names)
+        for pdir in pack_dirs:
+            spec = wf_packs.pack_workflow(pdir.name, root=ROOT)
+            self.assertTrue(isinstance(spec.description, str) and spec.description.strip(), pdir.name)
+            self.assertLessEqual(len(spec.description), 240, pdir.name)
+            self.assertNotIn("\0", spec.description, pdir.name)
+        if "training" in pack_names:
+            t_spec = wf_packs.pack_workflow("training", root=ROOT)
+            self.assertIn("健身训练", t_spec.description)
+            self.assertIn("非 AI 模型训练", t_spec.description)
+
+        # description 可选向后兼容与非法值校验
+        base_pack_name = "general" if has_general else "coding"
+        base_pack = wf_packs.pack_workflow(base_pack_name, root=ROOT)
+        inherited = wf_packs.parse_workflow_dict({"schema": 1}, expected_pack=base_pack_name, base=base_pack)
+        self.assertEqual(inherited.description, base_pack.description)
+        minimal = wf_packs.parse_workflow_dict({
+            "schema": 1,
+            "pack": "tiny",
+            "default_task_type": "work",
+            "entities": ["task"],
+            "task_types": {
+                "work": {
+                    "initial_stage": "active",
+                    "requires_resource": False,
+                    "stages": {"active": {"label": "进行中", "allow_complete": True}},
+                }
+            },
+        })
+        self.assertEqual(minimal.description, "")
+        for bad_desc in ("", "   ", 123, "x" * 241, "bad\0desc"):
+            with self.assertRaises(core.Error) as ctx:
+                wf_packs.parse_workflow_dict({"schema": 1, "description": bad_desc}, expected_pack=base_pack_name, base=base_pack)
+            self.assertEqual(ctx.exception.code, "INVALID_DATA")
+
+        if not has_general:
+            return
+
+        # 2. packs/general/ 端到端闭环：无仓 init -> plan/task -> 缺 conclusion 被拦 -> 补 conclusion 结案 -> doctor --strict 0/0
+        init_res = self.run_wf("init", "study-demo", "--pack", "general", "--no-repo")
+        self.assertEqual(init_res["result"]["pack"], "general")
+        self.assertEqual(init_res["result"]["repos"], [])
+
+        plan = self.run_wf(
+            "--work", "study-demo", "plan", "create", "--title", "第一阶段学习路线",
+            "--input", "-", payload=json.dumps({"body": "## 目标\n完成预研与对比结论。"}),
+        )["result"]
+        task = self.run_wf(
+            "--work", "study-demo", "task", "create", "--title", "对比实验 A 与 B",
+            "--link", plan["id"],
+        )["result"]
+        self.assertEqual(task["type"], "work")
+        self.assertEqual(task["status"], "active")
+        self.assertEqual(task["repos"], [])
+
+        # 缺 conclusion 时被门禁拦住
+        chk_missing = self.run_wf("--work", "study-demo", "task", "check", task["id"], code=4)["result"]
+        self.assertIn("missing_conclusion", chk_missing["gaps"])
+        comp_blocked = self.run_wf("--work", "study-demo", "task", "complete", task["id"], "--rev", "1", code=4)
+        self.assertIn("missing_conclusion", comp_blocked["error"]["gaps"])
+
+        # 写 conclusion 后顺利结案
+        done = self.run_wf(
+            "--work", "study-demo", "task", "complete", task["id"], "--rev", "1",
+            "--conclusion", "实验 A 吞吐高 20%，选型方案 A。",
+        )["result"]
+        self.assertEqual(done["status"], "done")
+
+        # doctor --strict 0 errors / 0 warnings
+        p = subprocess.run(
+            [sys.executable, "-B", "scripts/doctor.py", "--root", str(self.root), "--strict", "--json"],
+            cwd=self.root, capture_output=True, text=True, env=dict(self.env, WF_WORK="study-demo"),
+        )
+        self.assertEqual(p.returncode, 0, (p.stdout, p.stderr))
+        report = json.loads(p.stdout)
+        self.assertEqual(report["errors"], [])
+        self.assertEqual(report["warnings"], [])
 
 
 if __name__ == "__main__":

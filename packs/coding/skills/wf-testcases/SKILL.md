@@ -1,11 +1,11 @@
 ---
 name: wf-testcases
-description: "设计并复用回归用例，校验输入与判据，按需发布版本和固定套件。"
+description: "回归用例与套件：设计并复用回归用例，校验输入与判据，按需发布版本和固定套件。"
 ---
 
 # 用例设计
 
-只设计验收标准、Case 与 Suite，不启动服务或操作业务系统（需要沉淀可重复启动、操作与断言的功能验证剧本交给 `wf-create-verification`）。中大型开发、跨环境复用或用户要求时执行。先用 `./wf case recommend --task <ID>` 按仓库和标签检查已有用例，配合 `./wf case list` 查重。
+只设计验收标准、Case 与 Suite，不启动服务或操作业务系统（需要沉淀可重复启动、操作与断言的功能验证剧本交给 `wf-create-verification`）。**轻量 `light` 改动默认跳过**，中大型开发、跨环境复用或用户要求时执行。先用 `./wf case recommend --task <ID>` 按仓库和标签检查已有用例，配合 `./wf case list` 查重。
 
 1. **收集上下文与真实改动（不靠猜测）**
    - 从需求、Issue 或 Plan 提取验收标准与风险点。按 `./wf env show <alias> --topic index` 与 `./wf env show guide` 查功能验证剧本，只复用与当前源码一致的步骤。缺陷用例写明同一输入下的失败表现、修复预期和相邻回归点。

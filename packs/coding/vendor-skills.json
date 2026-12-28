@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "skills": [
+    {
+      "id": "mattpocock-skills",
+      "repo": "https://github.com/mattpocock/skills",
+      "subpaths": [
+        "skills/engineering/codebase-design",
+        "skills/engineering/diagnosing-bugs",
+        "skills/productivity/writing-for-agents"
+      ],
+      "path": ".local/vendor-skills/mattpocock-skills",
+      "purpose": "精选工程技法：深模块设计（codebase-design）、疑难排障（diagnosing-bugs）与 Agent 文档撰写（writing-for-agents）",
+      "optional": true
+    },
+    {
+      "id": "cursor-pstack",
+      "repo": "https://github.com/cursor/plugins",
+      "subpaths": [
+        "pstack/skills/tdd",
+        "pstack/skills/blast-radius",
+        "pstack/skills/in-your-own-words"
+      ],
+      "url": "https://github.com/cursor/plugins/tree/main/pstack",
+      "path": ".local/vendor-skills/cursor-pstack",
+      "purpose": "精选工程技法：克制版回归测试（tdd）、爆炸半径实证（blast-radius）与需求复述对齐（in-your-own-words）",
+      "optional": true
+    },
+    {
+      "id": "jstack-ui-diff",
+      "repo": "https://github.com/stablyai/jstack",
+      "subpaths": [
+        "skills/ui-diff"
+      ],
+      "url": "https://github.com/stablyai/jstack/tree/main/skills/ui-diff",
+      "path": ".local/vendor-skills/jstack-ui-diff",
+      "purpose": "前端 UI 改前/改后交互式截图对比审查（ui-diff + 本地对比器）",
+      "optional": true
+    }
+  ]
+}

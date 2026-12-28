@@ -1,6 +1,7 @@
 {
   "schema": 1,
   "pack": "coding",
+  "description": "软件工程生产交付（强绑定 Git 仓）：支持独立 worktree、本地/远端测试门禁（gate）、无上下文代码盲审与交付签收。",
   "default_task_type": "delivery",
   "entities": ["rules", "resource", "idea", "issue", "plan", "case", "task", "verify", "retro"],
   "immutable_guards": {
@@ -22,8 +23,12 @@
       "guard_config": {
         "code_review": {
           "rounds": {
-            "light": 1,
+            "light": 0,
             "standard": 1
+          },
+          "max_rework_rounds": {
+            "light": 1,
+            "standard": 2
           }
         }
       },

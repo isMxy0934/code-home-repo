@@ -9,6 +9,7 @@ from .core import ROOT
 
 CORE_REASONS = (
     ("REVIEW_CONFLICT", "部分会话已变化，请重新获取复盘队列。", r"部分版本已变化|会话.*变化|复盘.*失败"),
+    ("UNSAFE_PATH", "本地日志路径包含软链接或非法硬链接。", r"禁止软链接路径|禁止非普通文件或硬链接"),
     ("MISSING_DEPENDENCY", "缺少可执行文件或运行依赖。", r"command not found|No such file or directory|not found in"),
 )
 

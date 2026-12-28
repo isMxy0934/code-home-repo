@@ -1,18 +1,17 @@
 """固定的命令契约。参数错误、业务拒绝和存储错误都返回同一个 JSON 信封。"""
 import argparse
-import fcntl
+import functools
 import json
 import os
 import re
-import shlex
 import sqlite3
 import sys
 import time
 from collections import namedtuple
 from datetime import datetime, timezone
 
-from . import artifacts, bootstrap, evidence, records, operations, packs, registry
-from .core import (CLOSED, FOLDERS, ROOT, Error, brief, encode, locked, now, require, safe, slug, text, without_private)
+from . import artifacts, bootstrap, context_view, dag, evidence, records, operations, packs, registry, telemetry
+from .core import (CLOSED, FOLDERS, ROOT, Error, brief, encode, locked, require, safe, slug, text, without_private)
 from .store import opened
 from .workspace import Workspace
 
@@ -55,7 +54,9 @@ class Parser(argparse.ArgumentParser):
             hint = f"当前命令可用选项：{' '.join(opts)}（或用 --help 查看用法）。"
         else:
             hint = "请使用对应命令的 --help 查看用法。"
-        raise Error("INVALID_INPUT", "参数错误。" + hint)
+        detail = " ".join((message or "").split())[:240]
+        prefix = f"参数错误（{detail}）。" if detail else "参数错误。"
+        raise Error("INVALID_INPUT", prefix + hint)
 
 
 def parser(tree_flags=()):
@@ -92,7 +93,9 @@ def parser(tree_flags=()):
     w = group("work", "创建、选择和归档工作空间")
     command(w, "list", "列出 Work")
     command(w, "resolve", "解析当前 Work")
-    command(w, "show", "查看 Work").add_argument("name", nargs="?")
+    q = command(w, "show", "查看 Work 元数据与资源清单（需规则与技能目录请用 ./wf context 或加 --with-context）")
+    q.add_argument("name", nargs="?")
+    q.add_argument("--with-context", action="store_true", help="附带规则与能力目录")
     command(w, "rules", "查看当前 Work 的项目专属红线与工具路由").add_argument("name", nargs="?")
     q = command(w, "create", "创建 Work 并关联已登记仓库")
     q.add_argument("name")
@@ -136,6 +139,12 @@ def parser(tree_flags=()):
     q.add_argument("--ref-dir-path", action="append", default=[], metavar="[ALIAS=]PATH",
                    help="向该 Work 挂载本机只读目录资源（kind=dir, reference），可重复指定")
     q.add_argument("--worktree-dir", metavar="PATH", help="自定义 worktreeBaseDir 绝对路径")
+    q.add_argument("--local-origin", action="store_true",
+                   help="为缺少 origin 的纯本地 active 仓自动建本地裸远端（.local/remotes/）、初始提交与通用测试门禁")
+    q.add_argument("--closed-loop", metavar="BRANCH",
+                   help="直接启用自治闭环模式（autonomy.mode=closed-loop），指定非默认隔离目标分支（如 auto-dev）")
+    q.add_argument("--protected-path", action="append", default=[], metavar="GLOB",
+                   help="配合 --closed-loop 声明受保护路径 glob（可重复指定）")
     q.add_argument("--dry-run", action="store_true", help="预览将生成的配置，不写盘")
     q = groups.add_parser("demo", help="在隔离沙盒中体验多仓工作空间闭环，或用 --setup 落地可交互示例 Work")
     q.add_argument("--setup", action="store_true", help="将脱敏示例写入 work/demo（或 --work 指定名）")
@@ -151,7 +160,7 @@ def parser(tree_flags=()):
                    help="上下文视角：default（工作视角）或 review（独立审查视角，隔离历史审查意见与开发交接备注）")
     q.add_argument("--resource", help="限定关联仓库或目录资源别名（用于参考过滤，不改变 Task 范围或权限）")
     q.add_argument("--topic", help="按关键词筛选活跃记录索引（仅查活跃项；历史/归档检索请用 ./wf search --query）")
-    q.add_argument("--limit", type=int, default=8, help="最多返回的活跃参考索引条数（默认 8，上限 20）")
+    q.add_argument("--limit", type=int, default=5, help="最多返回的活跃参考索引条数（默认 5，上限 20）")
     for ext in registry.cli_extensions():
         reg_ctx = ext.get("register_context_flags")
         if reg_ctx:
@@ -163,16 +172,22 @@ def parser(tree_flags=()):
     for kind in FOLDERS:
         sub = group(kind, dict(task="任务", issue="问题", plan="方案", case="用例",
                                suite="套件", verify="验收摘要", idea="想法", feedback="工作流反馈")[kind])
-        filters(command(sub, "list", "按资源/仓库、状态、关键词分页查询"))
+        list_p = command(sub, "list", "按资源/仓库、状态、关键词分页查询")
+        filters(list_p)
+        if kind == "task":
+            list_p.add_argument("--ready", action="store_true",
+                                help="仅列出活跃、前置依赖全部完成（done）且未停机的可领单任务")
+        if kind == "feedback":
+            list_p.add_argument("--link", help="仅列出关联到指定记录 ID 的批注/反馈")
         q = command(sub, "show", "查看记录详情与反向关联；传多个 ID 时批量返回精简摘要")
         q.add_argument("id", nargs="+", help="单个 ID 查看详情；多个 ID 批量返回精简摘要（不吐大正文）")
         if kind in ("plan", "case", "suite"):
             q.add_argument("--version", type=int)
+            q.add_argument("--view", choices=("default", "review"), default="default",
+                           help="review 视图仅返回冻结快照，隔离反向引用、归档状态与交付结论")
         if kind == "plan":
             q.add_argument("--section", help="仅读取指定二级标题下的正文")
             q.add_argument("--outline", action="store_true", help="仅返回元信息、章节目录与反向关联，不返回正文")
-            q.add_argument("--view", choices=("default", "review"), default="default",
-                           help="review 视图仅返回方案快照正文与章节目录，隔离归档状态与交付结论")
         if kind == "issue":
             q.add_argument("--recent", type=int, help="仅返回最近 N 条 observations（默认超 5 条时仅返回最近 5 条）")
             q.add_argument("--all", action="store_true", help="返回全部 observations，不截断")
@@ -228,7 +243,10 @@ def parser(tree_flags=()):
             create_p.add_argument("--candidate")
             create_p.add_argument("--acceptance", help="验收条件，轻量改动可使用默认验收要求")
             create_p.add_argument("--branch")
-            create_p.add_argument("--pr", type=int)
+            create_p.add_argument("--pr", action="append", default=None,
+                                  help="关联 PR（正整数如 1526 或 repo#num，可逗号分隔或重复传）")
+            create_p.add_argument("--depends-on", action="append", default=[],
+                                  help="前置依赖任务 ID（TASK-xxxxxxxxxxxx，可逗号分隔或重复传）")
             for action, desc in (
                 ("context", "兼容入口：按条件定位并返回完整任务上下文（日常推荐 ./wf context --task <ID>）"),
                 ("resolve", "轻量定位任务，仅返回摘要 ID/状态，不拉取规则与技能"),
@@ -236,34 +254,50 @@ def parser(tree_flags=()):
                 q = command(sub, action, desc)
                 q.add_argument("id", nargs="?")
                 q.add_argument("--task")
-                q.add_argument("--pr", type=int)
+                q.add_argument("--pr", action="append", default=None, help="按 PR 筛选（正整数如 1526 或 repo#num，可重复）")
                 q.add_argument("--commit")
                 for key in ("branch", "repo", "query", "issue"):
                     q.add_argument("--" + key)
-            command(sub, "check", "实时核验交付条件并返回逐项缺口，未就绪时退出码 4").add_argument("id")
+            check_p = command(sub, "check", "实时核验交付条件并返回逐项缺口，未就绪时退出码 4")
+            check_p.add_argument("id")
+            check_p.add_argument("--closeout", action="store_true",
+                                 help="聚合收尾清单（缺口、当前 rev、未归档 Plan/Idea/Issue、分支与仓库路径）")
+            summary_p = command(sub, "summary", "输出 5 行脱敏单源交付摘要（供外部台账或 PR 直接复用）")
+            summary_p.add_argument("id")
+            summary_p.add_argument("--format", choices=["markdown", "json"], default="markdown",
+                                   help="输出格式（默认 markdown，仍包裹在统一 JSON 信封中）")
             signoff_p = command(sub, "signoff", "经用户明确批准当前版本成品后，核对并写入人工签收凭据（严禁 Agent 未获批准自行调用）",
                                 revision=True, idempotent=False)
             signoff_p.add_argument("--digest", required=True, help="来自 ./wf task check <ID> 的当前 review_digest")
             complete_p = command(sub, "complete", "检查通过后完成", revision=True)
-            complete_p.add_argument("--pr", type=int, help="可选：完成时顺带登记 PR 编号")
+            complete_p.add_argument("--pr", action="append", default=None,
+                                    help="可选：完成时顺带登记 PR（正整数或 repo#num，可逗号分隔或重复传）")
             complete_p.add_argument("--conclusion", help="可选：完成时顺带记录交付结论")
             deliver_p = command(sub, "deliver", "向已完成任务追加事后交付事实（PR/结论/上线备注），不改动既有验收凭据", revision=True)
-            deliver_p.add_argument("--pr", type=int, help="登记或更新关联 PR 编号")
+            deliver_p.add_argument("--pr", action="append", default=None,
+                                   help="登记或更新关联 PR（正整数或 repo#num，可逗号分隔或重复传）")
             deliver_p.add_argument("--conclusion", help="补充或更新交付结论摘要")
             deliver_p.add_argument("--note", help="追加一条带时间戳的事后交付/上线备注")
             command(sub, "cancel", "保留取消决定", revision=True).add_argument("--reason", required=True)
             q = command(sub, "link", "追加关联或固定版本套件", revision=True)
             q.add_argument("--link", action="append", default=[])
             q.add_argument("--suite", action="append", default=[], help="追加固定版本套件")
+            q.add_argument("--depends-on", action="append", default=[],
+                           help="追加前置依赖任务 ID（TASK-xxxxxxxxxxxx，可逗号分隔或重复传）")
+            q.add_argument("--remove-depends-on", action="append", default=[],
+                           help="移除已有前置依赖任务 ID（closed-loop 仅允许清理已取消或缺失上游）")
             advance_p = command(sub, "advance", "更新阶段、决策、阻塞、验收或结论", revision=True)
             advance_p.add_argument("--stage", help="目标阶段（由当前任务类型的已注册状态机校验）")
             advance_p.add_argument("--env", choices=evidence.ENVIRONMENTS, help="切换验收环境，旧证据失效")
             advance_p.add_argument("--add-repo", action="append", default=[], help="追加本 Work 的仓库")
             advance_p.add_argument("--case", action="append", default=[], help="替换验收范围，保留未变更用例的证据")
             advance_p.add_argument("--suite", action="append", default=[], help="和 --case 一起指定完整的新验收范围")
-            advance_p.add_argument("--pr", type=int)
+            advance_p.add_argument("--pr", action="append", default=None,
+                                   help="关联 PR（正整数或 repo#num，可逗号分隔或重复传）")
             advance_p.add_argument("--artifact", action="append", default=[], metavar="PATH",
                                    help="锁定显式交付产物文件相对路径（如 drafts/ep01.md 或 alias:path），锁外计算 SHA-256")
+            advance_p.add_argument("--title", help="更新任务标题（如范围演进后同步对齐）")
+            advance_p.add_argument("--body", help="更新任务说明正文（传空串可清空旧正文）")
             for key in ("candidate", "decision", "acceptance", "conclusion", "branch", "blocker"):
                 advance_p.add_argument("--" + key)
             for ext in registry.cli_extensions():
@@ -321,253 +355,10 @@ def _age_days(stamp, ref):
         return None
 
 
-def _slim_resource(ws, work, entry):
-    slim = {k: entry[k] for k in ("alias", "name", "kind", "mode", "path", "defaultBranch", "testPhases") if k in entry}
-    hints = ws.env_hints(work, entry)
-    if hints:
-        slim["env_hints"] = hints
-    return slim
-
-
-def _base_context_payload(ws, work):
-    out = dict(
-        work=work["name"],
-        pack=work.get("pack") or "coding",
-        skills=packs.discover_work_skills(work),
-    )
-    manifest = ws.manifest(work["name"])
-    if manifest.get("worktreeBaseDir"):
-        out["worktreeBaseDir"] = manifest["worktreeBaseDir"]
-    pr = ws.personal_rules()
-    if pr["exists"]:
-        out["personal_rules"] = {k: pr[k] for k in ("path", "version", "body")}
-    pkr = ws.pack_rules(work)
-    if pkr["exists"]:
-        out["pack_rules"] = {k: pkr[k] for k in ("path", "version", "body")}
-    rules = ws.rules(work)
-    if rules["exists"]:
-        out["work_rules"] = {k: rules[k] for k in ("path", "version", "body")}
-    return out
-
-
-def _task_context_payload(store, ws, task, args=None):
-    ctx = records.context(store, task)
-    base = _base_context_payload(ws, store.work)
-    ctx.update(base)
-    ctx["repo_details"] = [_slim_resource(ws, store.work, ws.resource(alias, store.work)) for alias in task["repos"]]
-    all_res = ws.resources(store.work)
-    if any(r.get("kind", "git") != "git" for r in all_res):
-        ctx["resources"] = [_slim_resource(ws, store.work, r) for r in all_res]
-    for ext in registry.cli_extensions():
-        enrich = ext.get("enrich_context")
-        if enrich:
-            enrich(store, ws, args, task, ctx)
-    return ctx
-
-
-REVIEW_TASK_FIELDS = (
-    "id", "kind", "type", "title", "level", "risk_factors",
-    "repos", "env", "acceptance", "rev", "updated", "branch", "branches",
-)
-
-
-def _review_view_payload(store, ws, task, args):
-    """独立盲审视角：只暴露目标、约束、验收条件、关联方案/用例与待审版本，严格隔离历史审查结论与开发备注。"""
-    work_name = store.work["name"]
-    related = []
-    for ref in task.get("links", ()):
-        try:
-            uid = ref.split("@")[0]
-            obj = store.get(uid)
-            if "@" in ref and obj["kind"] in ("case", "suite"):
-                snap = evidence.pinned(store, ref, obj["kind"])
-                entry = dict(
-                    id=obj["id"], kind=obj["kind"], ref=ref,
-                    title=snap.get("title", obj["title"]), version=snap["version"],
-                    status="published", current_status=obj["status"],
-                    current_rev=obj["rev"], current_version=obj.get("version"),
-                    repos=obj.get("repos", []), published=snap.get("published"),
-                    read_hint=f"./wf --work {work_name} {obj['kind']} show {obj['id']} --version {snap['version']}",
-                )
-                if obj["kind"] == "case":
-                    entry["rules"] = snap["rules"]
-                else:
-                    entry["cases"] = snap["cases"]
-            else:
-                rel_brief = {k: v for k, v in brief(obj).items() if k != "status"}
-                entry = dict(rel_brief, ref=ref)
-                if obj["kind"] == "plan":
-                    ver_suffix = (
-                        f" --version {obj['version']}"
-                        if (obj.get("status") in ("confirmed", "archived")
-                            and type(obj.get("version")) is int and obj["version"] > 0)
-                        else ""
-                    )
-                    entry["read_hint"] = f"./wf --work {work_name} plan show {obj['id']}{ver_suffix} --view review"
-                    heads = records.markdown_headings(obj.get("body", ""))
-                    if heads:
-                        entry["headings"] = heads
-            related.append(entry)
-        except Error as exc:
-            related.append(dict(ref=ref, error=exc.code))
-    base = _base_context_payload(ws, store.work)
-    out = dict(
-        work=base["work"],
-        pack=base["pack"],
-        mode="read_only",
-        view="review",
-        task={k: task[k] for k in REVIEW_TASK_FIELDS if k in task},
-        related=related,
-        repo_details=[_slim_resource(ws, store.work, ws.resource(alias, store.work)) for alias in task["repos"]],
-    )
-    for k in ("personal_rules", "pack_rules", "work_rules"):
-        if k in base:
-            out[k] = base[k]
-    raw_body = (task.get("body") or "").strip()
-    if raw_body:
-        # 盲审禁止回退调用 task show，任务正文必须完整直出以免遗漏尾部强约束。
-        out["body"] = raw_body
-        out["body_truncated"] = False
-    allowed_skill_names = set()
-    for ext in registry.cli_extensions():
-        enrich = ext.get("enrich_context")
-        if enrich:
-            enrich(store, ws, args, task, out)
-        allowed_skill_names.update(ext.get("review_skill_names") or ())
-    if allowed_skill_names:
-        review_skills = [s for s in base.get("skills", ()) if s["name"] in allowed_skill_names]
-        if review_skills:
-            out["skills"] = review_skills
-    return out
-
-
-def _brief_with_match(doc, work):
-    item = brief(registry.apply_view(doc, work))
-    if "_match_in" in doc:
-        item["match_in"] = doc["_match_in"]
-    if doc.get("_match_snippet"):
-        item["snippet"] = doc["_match_snippet"]
-    return item
-
-
-def _find_context_references(store, kinds, *, repo=None, topic=None, limit=8, exclude_ids=()):
-    excluded = set(exclude_ids)
-    scored = []
-    seen = set()
-    query_text = text(topic) if topic is not None else None
-    inactive = CLOSED | {"reference", "deferred"}
-    has_more = False
-    for k in kinds:
-        if k not in ("task", "plan", "issue", "case", "idea"):
-            continue
-        if k == "case":
-            rows = store.find(k, status="published", exclude_ids=excluded, repo=repo,
-                              query=query_text, limit=limit + 1, offset=0,
-                              include_history=False, with_match_info=bool(query_text))
-        else:
-            rows = store.find(k, exclude_statuses=inactive, exclude_ids=excluded, repo=repo,
-                              query=query_text, limit=limit + 1, offset=0,
-                              include_history=False, with_match_info=bool(query_text))
-        if len(rows) > limit:
-            has_more = True
-            rows = rows[:limit]
-        for row in rows:
-            uid = row["id"]
-            if uid in seen:
-                continue
-            seen.add(uid)
-            scored.append((row.get("_match_score", 0), row.get("updated") or "", uid, _brief_with_match(row, store.work)))
-    scored.sort(key=lambda item: item[2])
-    scored.sort(key=lambda item: item[1], reverse=True)
-    if query_text:
-        scored.sort(key=lambda item: item[0], reverse=True)
-    if len(scored) > limit:
-        has_more = True
-    return [item[3] for item in scored[:limit]], has_more
-
-
-def _validate_context_args(args, work):
-    require(0 < args.limit <= 20, "--limit 必须在 1 到 20 之间。")
-    for key, label in (("task", "--task"), ("resource", "--resource"), ("topic", "--topic")):
-        val = getattr(args, key, None)
-        if val is not None:
-            require(isinstance(val, str) and bool(val.strip()), f"{label} 不能为空。")
-    return registry.workflow_for(work)
-
-
-def _history_search_hint(work_name, *, repo=None, topic=None):
-    parts = ["./wf", "--work", work_name, "search"]
-    if repo:
-        parts.extend(["--repo", repo])
-    if topic and topic.strip():
-        parts.extend(["--query", shlex.quote(topic.strip())])
-    return " ".join(parts)
-
-
-def _assemble_context(store, ws, a):
-    wf = _validate_context_args(a, store.work)
-    work_name = store.work["name"]
-    missing = []
-    ref_kinds = tuple(e for e in ("task", "plan", "issue", "case", "idea") if e in wf.entities)
-    if a.view == "review":
-        require(a.task is not None, "--view review 必须配合 --task（或 WF_TASK）使用。")
-        task = registry.apply_view(store.get(a.task, "task"), store.work)
-        return _review_view_payload(store, ws, task, a)
-    if a.task is not None:
-        task = registry.apply_view(store.get(a.task, "task"), store.work)
-        ctx = _task_context_payload(store, ws, task, a)
-        ctx["mode"] = "read_only"
-        res_alias = None
-        if a.resource is not None:
-            res = ws.resource(a.resource, store.work)
-            res_alias = res["alias"]
-            ctx["focused_resource"] = _slim_resource(ws, store.work, res)
-        if a.topic is not None:
-            exclude = {task["id"], *(ref.split("@")[0] for ref in task.get("links", []))}
-            refs, has_more = _find_context_references(store, ref_kinds, repo=res_alias, topic=a.topic,
-                                                      limit=a.limit, exclude_ids=exclude)
-            ctx["references"] = refs
-            ctx["references_scope"] = "active_only"
-            ctx["references_has_more"] = has_more
-            ctx["history_search_hint"] = _history_search_hint(work_name, repo=res_alias, topic=a.topic)
-            if not refs:
-                all_refs, _ = _find_context_references(store, ref_kinds, repo=res_alias, topic=a.topic,
-                                                       limit=1, exclude_ids=())
-                missing.append("no_additional_references" if all_refs else "no_matching_active_references")
-        if "work_rules" not in ctx:
-            missing.append("no_work_rules")
-        ctx["missing"] = missing
-        return ctx
-
-    res_alias = None
-    if a.resource is not None:
-        raw_res = [ws.resource(a.resource, store.work)]
-        res_alias = raw_res[0]["alias"]
-    else:
-        raw_res = ws.resources(store.work)
-    resources = [_slim_resource(ws, store.work, entry) for entry in raw_res]
-    references, has_more = _find_context_references(store, ref_kinds, repo=res_alias, topic=a.topic, limit=a.limit)
-    out = _base_context_payload(ws, store.work)
-    out.update(
-        mode="read_only",
-        resources=resources,
-        references=references,
-        references_scope="active_only",
-        references_has_more=has_more,
-        history_search_hint=_history_search_hint(work_name, repo=res_alias, topic=a.topic),
-    )
-    if a.topic is not None and not references:
-        missing.append("no_matching_active_references")
-    if "work_rules" not in out:
-        missing.append("no_work_rules")
-    out["missing"] = missing
-    return out
-
-
 def query(store, ws, a):
     kind, action = a.group, a.action
     if kind == "context":
-        return _assemble_context(store, ws, a)
+        return context_view.assemble_context(store, ws, a)
     if action == "rebuild":
         return dict(records=store.db.execute("SELECT count(*) FROM docs").fetchone()[0], fts5=store.fts)
     if kind == "dashboard":
@@ -578,7 +369,8 @@ def query(store, ws, a):
         for name in ("task", "issue", "plan", "idea"):
             if name not in wf.entities:
                 continue
-            rows = [brief(registry.apply_view(x, store.work)) for x in store.find(name) if x["status"] not in CLOSED | {"reference", "deferred"}]
+            raw_rows = [registry.apply_view(x, store.work) for x in store.find(name) if x["status"] not in CLOSED | {"reference", "deferred"}]
+            rows = [brief(x) for x in raw_rows]
             result[name] = dict(count=len(rows), items=rows[:20])
             for row in rows:
                 age = _age_days(row.get("updated"), ref)
@@ -586,23 +378,59 @@ def query(store, ws, a):
                     stale_items.append(dict(row, stale_days=age))
         stale_items.sort(key=lambda item: (-item["stale_days"], item["id"]))
         result["stale"] = dict(threshold_days=a.stale_days, count=len(stale_items), items=stale_items[:20])
+        if "retro" in wf.entities:
+            result["open_feedback_count"] = store.db.execute(
+                "SELECT count(*) FROM docs WHERE kind='feedback' AND status='open'"
+            ).fetchone()[0]
+        if "task" in wf.entities:
+            all_tasks = [registry.apply_view(x, store.work) for x in store.find("task")]
+            result["dag"] = dag.summarize_dag(store, all_tasks, work=store.work)
         return result
     if action == "list" or kind == "search":
         require(0 < a.limit <= 100 and 0 <= a.offset < 2**63, "分页范围无效。")
         repo = ws.resource(a.repo, store.work)["alias"] if a.repo else None
         qtext = text(a.query) if a.query else None
+        if kind == "task" and getattr(a, "ready", False):
+            all_rows = store.find("task", status=a.status, exclude_statuses=() if a.status else CLOSED,
+                                  repo=repo, query=qtext, limit=None, offset=0,
+                                  include_history=True, with_match_info=bool(qtext))
+            ready_rows = []
+            for row in all_rows:
+                view_row = registry.apply_view(row, store.work)
+                if view_row["status"] in CLOSED:
+                    continue
+                ev = dag.evaluate_dependencies(store, view_row)
+                if ev["ready"] and not dag.stall_reasons(store, view_row, dep_eval=ev, work=store.work):
+                    ready_rows.append(row)
+            page = ready_rows[a.offset:a.offset + a.limit]
+            items = []
+            for x in page:
+                item = context_view.brief_with_match(x, store.work)
+                if x.get("depends_on"):
+                    item["depends_on"] = list(x["depends_on"])
+                items.append(item)
+            return dict(items=items, next_offset=a.offset + a.limit if len(ready_rows) > a.offset + a.limit else None)
+        linked_filter = getattr(a, "link", None) if kind == "feedback" else None
         rows = store.find(a.kind if kind == "search" else kind, status=a.status, repo=repo,
-                          query=qtext, limit=a.limit + 1, offset=a.offset,
+                          query=qtext, linked=linked_filter, limit=a.limit + 1, offset=a.offset,
                           include_history=True, with_match_info=bool(qtext))
-        return dict(items=[_brief_with_match(x, store.work) for x in rows[:a.limit]],
-                    next_offset=a.offset + a.limit if len(rows) > a.limit else None)
+        items = []
+        for x in rows[:a.limit]:
+            item = context_view.brief_with_match(x, store.work)
+            if kind == "feedback":
+                item["links"] = list(x.get("links") or ())
+                item["body"] = x.get("body", "")
+            items.append(item)
+        return dict(items=items, next_offset=a.offset + a.limit if len(rows) > a.limit else None)
     if kind == "doctor":
         registry.run_doctor_hooks(store.work)
         wf = packs.resolve_workflow(store.work)
+        packs.validate_autonomy_repos(wf, ws.repos(store.work))
         broken = []
         for src, dst in store.db.execute("SELECT src,dst FROM edges WHERE dst NOT IN (SELECT uid FROM docs)"):
             broken.append([src, dst])
         require(not broken, "存在无法解析的关联。", "INVALID_DATA", missing=broken)
+        dag.doctor_check_dag(store)
         orphaned = []
         for t in store.find("task"):
             if t["status"] in CLOSED:
@@ -620,7 +448,7 @@ def query(store, ws, a):
             a.repo = ws.resource(a.repo, store.work)["alias"]
         task = registry.apply_view(records.resolve_task(store, a), store.work)
         if action == "context":
-            return _task_context_payload(store, ws, task, a)
+            return context_view.task_context_payload(store, ws, task, a)
         return brief(task)
     if action == "compare":
         return evidence.compare(store.get(a.left, kind), store.get(a.right, kind))
@@ -634,6 +462,8 @@ def query(store, ws, a):
         require(getattr(a, "version", None) is None and not getattr(a, "section", None)
                 and not getattr(a, "expand", False),
                 "批量 show 仅返回精简摘要，不支持与 --version / --section / --expand 同用。")
+        if kind in ("case", "suite") and getattr(a, "view", "default") == "review":
+            raise Error("INVALID_INPUT", f"review 视图读取 {kind} 仅支持单条并显式指定锁定 --version。")
         batch_review = kind == "plan" and getattr(a, "view", "default") == "review"
         items = []
         for uid in a.id:
@@ -666,6 +496,7 @@ def query(store, ws, a):
                 for field in ("type", "pr", "blocker", "conclusion"):
                     if doc.get(field) is not None and doc.get(field) != "":
                         item[field] = doc[field][:200] if isinstance(doc[field], str) else doc[field]
+                dag.attach_task_fields(store, item, doc)
             elif kind == "idea" and doc.get("body"):
                 item["summary"] = doc["body"][:160]
             items.append(item)
@@ -676,16 +507,20 @@ def query(store, ws, a):
     single_id = a.id[0] if isinstance(a.id, list) else a.id
     obj = registry.apply_view(store.get(single_id, kind), store.work)
     if action == "check":
-        return evidence.check(store, obj)
+        return evidence.check_closeout(store, obj) if getattr(a, "closeout", False) else evidence.check(store, obj)
+    if action == "summary":
+        return records.task_summary(store, obj, fmt=getattr(a, "format", "markdown"))
     if action == "history":
         return obj["observations"]
     if action == "validate":
         require(obj["body"], "缺少用例说明。")
         return dict(valid=True, rules=evidence.rules(obj["rules"]))
     current_obj = obj
-    is_review_view = kind == "plan" and getattr(a, "view", "default") == "review"
+    is_review_view = kind in ("plan", "case", "suite") and getattr(a, "view", "default") == "review"
     outline_only = kind == "plan" and getattr(a, "outline", False)
     pinned_version = getattr(a, "version", None)
+    if is_review_view and kind in ("case", "suite"):
+        require(pinned_version is not None, f"review 视图读取 {kind} 必须显式指定锁定 --version。")
     if pinned_version is not None:
         snap = evidence.pinned(store, single_id + "@" + str(pinned_version), kind)
         obj = dict(id=single_id, kind=kind, **snap)
@@ -697,11 +532,14 @@ def query(store, ws, a):
             cid, _, cver = cref.partition("@")
             case_doc = store.get(cid, "case")
             snap = evidence.pinned(store, cref, "case")
-            expanded.append(dict(
+            entry = dict(
                 ref=cref, id=cid, version=int(cver), title=snap["title"], repos=case_doc["repos"],
                 tags=snap.get("tags", []), rules=snap["rules"], body=snap["body"],
-                links=case_doc.get("links", []), published=snap.get("published"),
-            ))
+                published=snap.get("published"),
+            )
+            if not is_review_view:
+                entry["links"] = case_doc.get("links", [])
+            expanded.append(entry)
         obj = dict(obj, version=ver, cases=pinned_suite["cases"], expanded_cases=expanded)
     if getattr(a, "section", None):
         out_sec = dict(id=single_id, section=a.section, body=records.section(obj["body"], a.section))
@@ -711,6 +549,11 @@ def query(store, ws, a):
             out_sec["view"] = "review"
         return out_sec
     if is_review_view:
+        if kind in ("case", "suite"):
+            out_rev = without_private(obj)
+            out_rev.pop("versions", None)
+            out_rev["view"] = "review"
+            return out_rev
         raw_body = obj.get("body", "")
         out_rev = dict(
             id=obj["id"],
@@ -740,6 +583,9 @@ def query(store, ws, a):
                 seen_ids.add(extra_ref["id"])
     visible = without_private(obj)
     visible.pop("versions", None)
+    if kind == "task":
+        visible.pop("acceptance_digest", None)
+        visible.pop("acceptance_ref", None)
     if kind == "plan" and pinned_version is not None:
         visible["current_status"] = current_obj["status"]
         visible["current_version"] = current_obj.get("version")
@@ -766,6 +612,14 @@ def query(store, ws, a):
         if outline_only:
             visible.pop("body", None)
             visible["outline"] = True
+        plan_tasks = [registry.apply_view(x, store.work) for x in store.find("task", linked=single_id)]
+        if plan_tasks:
+            visible["dag_summary"] = dag.summarize_plan_dag(store, plan_tasks, work=store.work)
+        open_fb = records.open_feedback_for(store, [single_id])
+        if open_fb:
+            visible["open_feedback"] = open_fb
+    if kind == "task":
+        dag.attach_task_fields(store, visible, current_obj)
     return dict(visible, referenced_by=[brief(x) for x in refs])
 
 
@@ -806,18 +660,19 @@ def execute(args, data, response, ws, probe_state=None, live_artifacts=None):
             manifest = ws.manifest(work["name"])
             if manifest.get("worktreeBaseDir"):
                 out["worktreeBaseDir"] = manifest["worktreeBaseDir"]
-            pr = ws.personal_rules()
-            if pr["exists"]:
-                out["personal_rules"] = {k: pr[k] for k in ("path", "version", "body")}
-            pkr = ws.pack_rules(work)
-            if pkr["exists"]:
-                out["pack_rules"] = {k: pkr[k] for k in ("path", "version", "body")}
-            rules = ws.rules(work)
-            if rules["exists"]:
-                out["work_rules"] = {k: rules[k] for k in ("path", "version", "body")}
-            work_skills = packs.discover_work_skills(work)
-            if work_skills:
-                out["skills"] = work_skills
+            if getattr(args, "with_context", False):
+                pr = ws.personal_rules()
+                if pr["exists"]:
+                    out["personal_rules"] = {k: pr[k] for k in ("path", "version", "body")}
+                pkr = ws.pack_rules(work)
+                if pkr["exists"]:
+                    out["pack_rules"] = {k: pkr[k] for k in ("path", "version", "body")}
+                rules = ws.rules(work)
+                if rules["exists"]:
+                    out["work_rules"] = {k: rules[k] for k in ("path", "version", "body")}
+                work_skills = packs.discover_work_skills(work)
+                if work_skills:
+                    out["skills"] = work_skills
             return out
         if action == "archive":
             with opened(work, repos, response["warnings"], preview=True) as store:
@@ -841,7 +696,7 @@ def execute(args, data, response, ws, probe_state=None, live_artifacts=None):
     if kind == "env":
         return ws.env(args, work)
     if kind == "context":
-        _validate_context_args(args, work)
+        context_view.validate_context_args(args, work)
     # 签收与预览都只从原件计算，不采信磁盘缓存中的判定。
     authoritative = args.dry_run or action in ("complete", "signoff", "check", "decide", "archive")
     with opened(work, repos, response["warnings"], authoritative, kind == "index",
@@ -858,9 +713,10 @@ def execute(args, data, response, ws, probe_state=None, live_artifacts=None):
                 require(task["status"] not in CLOSED, "已结束任务不可修改。", "READ_ONLY")
                 require(not args.candidate, "--artifact 与 --candidate 不能在同一条 advance 命令中同时指定。")
                 return ArtifactProbe(work, ws.resources(work), task, list(args.artifact), "pin", False)
-        if ((kind == "task" and action in ("complete", "signoff", "check", "context"))
+        if ((kind == "task" and action in ("complete", "signoff", "check", "context", "summary"))
                 or (kind == "context" and getattr(args, "task", None) and getattr(args, "view", "default") != "review")):
-            art_pending = artifact_probe(store, ws, args, live_artifacts, fast=(action == "context" or kind == "context"))
+            art_pending = artifact_probe(store, ws, args, live_artifacts,
+                                         fast=(action in ("context", "summary") or kind == "context"))
             if art_pending:
                 return art_pending
             store.live_artifacts = live_artifacts
@@ -882,20 +738,40 @@ def unique_fields(pairs):
     return obj
 
 
+_GLOBALS_PARSER = Parser(add_help=False)
+_GLOBALS_PARSER.add_argument("--work", action="append", default=[])
+_GLOBALS_PARSER.add_argument("--json", action="store_true")
+
+
+@functools.lru_cache(maxsize=16)
+def _cached_parser(flags_key):
+    return parser(flags_key)
+
+
+def _normalize_help_argv(rest):
+    if not rest:
+        return rest
+    if rest[0] == "help":
+        return ["--help"] if len(rest) == 1 else [*rest[1:], "--help"]
+    if len(rest) == 2 and rest[1] == "help" and rest[0] in (
+        "work", "repo", "resource", "env", "gate", "worktree", "retro", "index", *FOLDERS,
+    ):
+        return [rest[0], "--help"]
+    return rest
+
+
 def arguments(argv):
     # 支持命令前后统一的全局选项；不把不认识的参数透传给下游。
-    globals_ = Parser(add_help=False)
-    globals_.add_argument("--work", action="append", default=[])
-    globals_.add_argument("--json", action="store_true")
-    flags, rest = globals_.parse_known_args(argv)
+    flags, rest = _GLOBALS_PARSER.parse_known_args(argv)
     require(len(flags.work) <= 1, "只能指定一个 Work。")
+    rest = _normalize_help_argv(rest)
     tree_flags = ()
     if len(rest) >= 2 and rest[0] == "env" and rest[1] in ("start", "stop", "clear"):
-        tree_flags = operations.tree_flags(Workspace().works.values())
-    a = parser(tree_flags).parse_args(rest, namespace=argparse.Namespace(action=None, write=False, dry_run=False))
+        tree_flags = tuple(sorted(operations.tree_flags(Workspace().works.values())))
+    a = _cached_parser(tree_flags).parse_args(rest, namespace=argparse.Namespace(action=None, write=False, dry_run=False))
     a.work = flags.work[0] if flags.work else None
     if getattr(a, "pr", None) is not None:
-        require(a.pr > 0, "PR 编号必须是正整数。")
+        a.pr = records.parse_pr(a.pr)
     if a.group == "task" and a.action == "create" and getattr(a, "type", None) is not None:
         registry.valid_identifier(a.type, "任务类型")
     if a.group == "task" and a.action == "advance" and getattr(a, "stage", None) is not None:
@@ -904,7 +780,7 @@ def arguments(argv):
         if not any((a.id, a.task, a.branch, a.issue, a.query, a.repo, a.pr, a.commit)):
             a.task = os.getenv("WF_TASK")
         if a.commit is not None:
-            evidence.label(a.commit)
+            evidence.label(a.commit, field="commit")
         require(not a.id or not a.task, "不能指定两个任务。")
     if a.group == "context" and a.task is None and a.resource is None and a.topic is None:
         env_task = os.getenv("WF_TASK")
@@ -944,76 +820,6 @@ def artifact_probe(store, ws, args, live_artifacts=None, *, fast=False):
     if live_artifacts is not None and live_artifacts.get("_probe_key") == artifacts.probe_key(task):
         return None
     return ArtifactProbe(store.work, ws.resources(store.work), task, list(task["artifacts"]), "verify", fast)
-
-
-def _sanitize_gaps(raw):
-    if not isinstance(raw, list):
-        return []
-    out = []
-    for item in raw:
-        if not isinstance(item, str) or not item:
-            continue
-        # 去掉仓库名或 CASE/Task ID 前缀，仅保留固定缺口类别名
-        kind = item.rsplit(":", 1)[-1]
-        if kind and all(c.isalnum() or c == "_" for c in kind):
-            out.append(kind)
-    return sorted(set(out))
-
-
-def _record_telemetry(args, result, duration_ms, pack=None):
-    """静默记录脱敏的执行信号供 wf retro stats 统计，绝不阻塞主命令。"""
-    if args is None or args.dry_run or args.group == "retro":
-        return
-    cmd = f"{args.group} {args.action}".strip() if args.action else args.group
-    ok = bool(result.get("ok"))
-    is_gate_run = args.group == "gate" and args.action == "run"
-    is_task_complete = args.group == "task" and args.action == "complete"
-    if ok and not (is_gate_run or is_task_complete):
-        return
-    event = dict(at=now(), work=result.get("work"), cmd=cmd, ok=ok, duration_ms=duration_ms)
-    if pack:
-        event["pack"] = pack
-    if not ok:
-        err = result.get("error") or {}
-        err_code = err.get("code") or "UNKNOWN"
-        # 常规只读查重未命中与观测留痕型 verify record（unknown）不计入失败遥测。
-        if cmd == "task resolve" and err_code == "NOT_FOUND":
-            return
-        if (cmd == "verify record" and err_code == "INCOMPLETE"
-                and isinstance(result.get("result"), dict)
-                and result["result"].get("status") == "unknown"):
-            return
-        event["error"] = err_code
-        raw_gaps = err.get("gaps")
-        if raw_gaps is None and isinstance(result.get("result"), dict):
-            raw_gaps = result["result"].get("gaps")
-        gaps = _sanitize_gaps(raw_gaps)
-        if gaps:
-            event["gaps"] = gaps
-    if is_gate_run and getattr(args, "alias", None):
-        event["repo"] = args.alias
-    if ok and is_task_complete and isinstance(result.get("result"), dict):
-        doc = result["result"]
-        if doc.get("level"):
-            event["level"] = doc["level"]
-        if doc.get("type"):
-            event["task_type"] = doc["type"]
-        if isinstance(doc.get("rev"), int):
-            event["rev"] = doc["rev"]
-    local_dir = ROOT / ".local"
-    retro_dir = local_dir / "retro"
-    path = retro_dir / "events.jsonl"
-    lock_path = retro_dir / "events.lock"
-    for p in (local_dir, retro_dir, path, lock_path):
-        if p.is_symlink():
-            return
-    retro_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if path.exists() and path.stat().st_nlink != 1:
-        return
-    with lock_path.open("a", encoding="utf-8") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        with path.open("a", encoding="utf-8") as stream:
-            stream.write(encode(event) + "\n")
 
 
 def main():
@@ -1061,6 +867,9 @@ def main():
             # 项目自检仅用已选定的工作空间快照，外部调用不持有记录写锁。
             if args.group == "doctor" and (args.local or args.strict) and result["work"]:
                 out["project"] = operations.run(args, ws, ws.works[result["work"]])
+        review_warn = getattr(args, "_review_warning", None)
+        if review_warn and review_warn not in result["warnings"]:
+            result["warnings"].append(review_warn)
         result.update(result=out, ok=True)
         if args.group == "task" and args.action == "check" and not out["ready"]:
             raise Error("INCOMPLETE", "任务仍有缺口。")
@@ -1076,7 +885,7 @@ def main():
     try:
         wobj = ws.works.get(result["work"]) if ws and result.get("work") else None
         pack = (wobj.get("pack") or "coding") if isinstance(wobj, dict) else None
-        _record_telemetry(args, result, int((time.perf_counter() - started) * 1000), pack=pack)
+        telemetry.record_telemetry(args, result, int((time.perf_counter() - started) * 1000), pack=pack)
     except Exception:
         pass
     print(encode(result))

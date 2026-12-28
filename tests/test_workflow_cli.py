@@ -8,6 +8,8 @@ import subprocess
 import tempfile
 import unittest
 
+from _fast_cli import clone_git_fixture, run_wf
+
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = dict(total=1000, errors=5, snapshot="sample-v1", coverage=True)
 RULE = dict(metric="scope_timeout", min_samples=100, max_rate=0.02, snapshot="sample-v1")
@@ -28,6 +30,7 @@ class CLI(unittest.TestCase):
         self._init_demo_config()
         self.index = self.root / "tmp/cache/sqlite/demo/index.db"
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("WF_")}
+        self.env["GIT_CONFIG_GLOBAL"] = "/dev/null"
 
     def _init_demo_config(self):
         cfg = self.home / "config"
@@ -102,9 +105,11 @@ class CLI(unittest.TestCase):
             },
         }), encoding="utf-8")
 
-    def raw(self, *args, payload=None, env=None):
-        return subprocess.run([self.root / "wf", *map(str, args)], text=True, capture_output=True,
-                              cwd=self.root, input=payload, env=dict(self.env, **(env or {})), timeout=15)
+    def raw(self, *args, payload=None, env=None, force_subprocess=False):
+        return run_wf(
+            self.root, args, payload=payload, cwd=self.root,
+            env=dict(self.env, **(env or {})), timeout=15, force_subprocess=force_subprocess,
+        )
 
     def invoke(self, *args, data=None, code=0, error=None, env=None):
         payload = None
@@ -125,6 +130,19 @@ class CLI(unittest.TestCase):
     def call(self, *args, **kwargs):
         return self.invoke(*args, **kwargs)["result"]
 
+    def enable_human_signoff(self, *, light_rounds=None, standard_rounds=None):
+        wf_path = self.home / "config/workflow.json"
+        data = json.loads(wf_path.read_text(encoding="utf-8")) if wf_path.is_file() else {"schema": 1}
+        deliv = data.setdefault("task_types", {}).setdefault("delivery", {})
+        deliv["complete_guards"] = ["no_blocker", "git_gate", "code_review", "human_signoff"]
+        if light_rounds is not None or standard_rounds is not None:
+            rounds = deliv.setdefault("guard_config", {}).setdefault("code_review", {}).setdefault("rounds", {})
+            if light_rounds is not None:
+                rounds["light"] = light_rounds
+            if standard_rounds is not None:
+                rounds["standard"] = standard_rounds
+        wf_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
     def task(self, *extra, title="超时优化", kind="delivery"):
         return self.call("task", "create", "--repo", "backend", "--title", title,
                          "--type", kind, "--acceptance", "超时率低于 2%", *extra)
@@ -138,12 +156,7 @@ class CLI(unittest.TestCase):
         entry = next(r for r in config["repos"] if r["alias"] == alias)
         tree = self.root / ("repo " + alias)
         remote = self.root / (alias + ".git")
-        self.git(self.root, "init", "-q", "-b", "main", tree)
-        self.git(self.root, "init", "-q", "--bare", "-b", "main", remote)
-        self.git(tree, "commit", "-qm", "base", "--allow-empty")
-        self.git(tree, "remote", "add", "origin", remote)
-        self.git(tree, "push", "-q", "origin", "main")
-        self.git(tree, "switch", "-qc", branch)
+        clone_git_fixture(tree, remote, branch=branch)
         entry.update(path=str(tree), remote=str(remote), testPhases=["unit"], defaultBranch="main")
         config["worktreeBaseDir"] = str(self.root / "trees")
         catalog.write_text(json.dumps(config))
@@ -156,9 +169,11 @@ echo '{"unit":3}' > "$HOME_TEST_RESULTS"
         return tree
 
     def git(self, tree, *args):
-        return subprocess.check_output(["git", "-C", str(tree), "-c", "user.name=Test",
-                                        "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false",
-                                        *args], text=True).strip()
+        return subprocess.check_output(
+            ["git", "-C", str(tree), "-c", "user.name=Test",
+             "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false", *args],
+            text=True, env=dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null"),
+        ).strip()
 
     def review_binding_id(self, tid, *trees):
         args = ["context", "--task", tid]
@@ -198,6 +213,14 @@ class Contract(CLI):
                          self.call("repo", "resolve", "demo-backend-core", "--work", "demo", "--json"))
         self.assertEqual(self.call("repo", "resolve", "web")["mode"], "reference")
         self.assertEqual(self.call("doctor")["isolation"], "local-unenforced")
+
+    def test_wf_cli_subprocess_entrypoint(self):
+        p_ok = self.raw("--work", "demo", "repo", "resolve", "backend", force_subprocess=True)
+        self.assertEqual(p_ok.returncode, 0, p_ok.stderr)
+        self.assertEqual(json.loads(p_ok.stdout)["result"]["name"], "demo-backend-core")
+        p_err = self.raw("task", "erase", force_subprocess=True)
+        self.assertEqual(p_err.returncode, 2)
+        self.assertEqual(json.loads(p_err.stdout)["error"]["code"], "INVALID_INPUT")
 
     def test_preview_has_no_data_or_cache_effect(self):
         obj = self.invoke("issue", "record", "--repo", "backend", "--title", "预览", "--dry-run")
@@ -268,12 +291,15 @@ class Contract(CLI):
         self.assertEqual([r["alias"] for r in m_show["repo_details"]], expected_repos)
         self.assertTrue({"backend", "admin"}.issubset(expected_repos))
         self.assertTrue(m_show["worktreeBaseDir"])
-        self.assertEqual(m_show["work_rules"]["path"], "work/demo/config/rules.md")
-        self.assertNotIn("verification_topics", m_show)
+        self.assertNotIn("work_rules", m_show)
+        self.assertNotIn("skills", m_show)
+        m_show_full = self.call("work", "show", "--work", "demo", "--with-context")
+        self.assertEqual(m_show_full["work_rules"]["path"], "work/demo/config/rules.md")
+        self.assertNotIn("verification_topics", m_show_full)
         o_rules = self.call("work", "rules", "--work", "other")
         self.assertFalse(o_rules["exists"])
         self.assertEqual(o_rules["body"], "")
-        o_show = self.call("work", "show", "--work", "other")
+        o_show = self.call("work", "show", "--work", "other", "--with-context")
         self.assertEqual([r["name"] for r in o_show["repo_details"]], ["other-api"])
         self.assertNotIn("work_rules", o_show)
         t = self.task("--work", "demo")
@@ -446,6 +472,7 @@ class Evidence(CLI):
             self.call("task", "complete", task, "--rev", 1, code=4)
 
     def test_coverage_boundaries_and_replacement(self):
+        self.enable_human_signoff()
         ref = self.case()
         task = self.gated_task(ref)
         args = ("verify", "record", "--task", task, "--case", ref)
@@ -488,6 +515,7 @@ class Evidence(CLI):
         self.assertTrue(self.call("task", "check", task)["ready"])
 
     def test_signed_off_summary_is_invalidated_by_replacement(self):
+        self.enable_human_signoff()
         ref = self.case()
         task = self.gated_task(ref)
         args = ("verify", "record", "--task", task, "--case", ref)
@@ -584,6 +612,7 @@ class MigrationGuards(CLI):
             self.invoke(*args, code=2, error="INVALID_STATE")
 
     def test_blocked_run_invalidates_approved_result(self):
+        self.enable_human_signoff()
         ref = self.case()
         task = self.gated_task(ref)
         args = ("verify", "record", "--task", task)
@@ -611,7 +640,7 @@ class MigrationGuards(CLI):
                     "--task", t, "--unit-only", "--pattern", "DemoTest"), ("worktree", "remove", "backend", "/missing"),
                     ("retro", "remind"), ("env", "start", "cross-repo")):
             self.assertTrue(self.invoke(*cmd, "--dry-run")["dry_run"])
-        self.invoke("gate", "run", "backend", "/tmp", "--unit-only", code=2, error="INVALID_INPUT")
+        self.invoke("gate", "run", "backend", "/tmp", "--it-only", code=2, error="INVALID_INPUT")
         self.invoke("worktree", "add", "web", "demo", "--dry-run", code=2, error="READ_ONLY")
         lab_cfg = self.root / "work/lab/config"
         lab_cfg.mkdir(parents=True)

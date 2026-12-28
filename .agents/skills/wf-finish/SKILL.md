@@ -1,6 +1,6 @@
 ---
 name: wf-finish
-description: "核对交付证据并完成单任务或批量工作记录收尾：完成 Task、归档已交付 Plan、处置关联 Issue 并按需提醒复盘。用于「把这个任务收尾」「归档已完成的方案」。本地工作树与分支清理交由 wf-cleanup。"
+description: "任务交付与归档：核对交付证据并完成单任务或批量工作记录收尾（Task/Plan/Issue）并按需提醒复盘。用于「把这个任务收尾」「归档已完成的方案」。本地工作树与分支清理交由 wf-cleanup。"
 ---
 
 # 任务交付与归档（`wf-finish`）
@@ -9,7 +9,7 @@ description: "核对交付证据并完成单任务或批量工作记录收尾：
 
 ## 1. 确定范围，先只读
 
-- **单任务**：通过 `./wf task context <ID>`（或用户指定的 PR、分支、方案）定位 `pack`、关联资源、任务与交付状态；归属不明时只列候选。只要求归档方案或关闭 Issue 时，严格限于指定动作。
+- **单任务**：通过 `./wf context --task <ID>`（或用户指定的 PR、分支、方案）定位 `pack`、关联资源、任务与交付状态；归属不明时只列候选。只要求归档方案或关闭 Issue 时，严格限于指定动作。
 - **批量核对与陈旧项分诊**：用 `./wf dashboard`（重点核对 `stale` 超期项，可按需传 `--stale-days`）、未归档 Plan、Issue（若当前 Pack 启用）与关联验证摘要对照交付进度，逐项建议推进、归档或关闭；单查方案进度交给 `wf-plan`，单查 CI 交给 `wf-deploy`。
 - **只问「看看 / 盘点 / 能否收尾」**：仅输出清单，不回写任何状态。
 
@@ -23,7 +23,7 @@ description: "核对交付证据并完成单任务或批量工作记录收尾：
 ## 3. 执行已授权的工作记录收尾
 
 每项执行前复核对象与修订号，跳过已完成或不适用项：
-- **任务**：运行 `./wf task check <ID>` 核对缺口；满足条件且获准后执行 `./wf task complete`，取消须记录原因。收尾沉淀复用已有字段，不重复抄写 Git/Gate/Verify 已有信息：`decisions` 记录关键取舍（为什么这样选、为何放弃替代方案），`conclusion` 写清最终做了什么、验证结果与遗留风险，方便后续接手。
+- **任务**：运行 `./wf task check <ID> --closeout` 一次核对缺口、`diagnostics`/`next_actions`、当前 `rev`、待归档 `PLAN`/`IDEA` 与待清理分支；满足条件且获准后执行 `./wf task complete`（跨仓多 PR 支持 `--pr backend#1526 --pr admin#373` 或逗号分隔），取消须记录原因。需同步外部协作台账时，直接复用 `./wf task summary <ID> --format markdown` 的 5 行脱敏摘要。**常规发布最短路径**：在 `sat` 完成验收即以 `env=sat` 结单，合并上线后再用 `./wf task deliver <ID> --rev <REV>` 与 `./wf verify record --task <ID> --env prod` 补录线上事实；仅需多小时稳定期观测才进入 `--stage observing --env prod`（会锁定 `production_observation` 1h 观测窗）。收尾沉淀复用已有字段，不重复抄写 Git/Gate/Verify 已有信息：`decisions` 记录关键取舍，`conclusion` 写清最终做了什么、验证结果与遗留风险。
 - **方案**：全部关联任务交付或明确废弃后方可用 `./wf plan archive`。
 - **问题与想法**：若当前 Pack 启用 `issue`，`./wf issue decide` 只处理获准的处置，观察期未满时不关闭。`coding` 常规自研修复经已完成的 `delivery` Task 结案；若被拦截提示无关联交付任务（历史迁移、外部 PR 或运维配置修复），先核实线上修复版本与 `prod` 观测/验证摘要 `VER-*`，经用户确认后传 `--external-fix <修复依据> --verify <VER-ID>` 结案（若挂有 V3 前遗留的无门禁观察占位 Task，可按实 `wf task cancel` 后转由该通道结案），严禁伪造 Task 或直改底层文件。想法转入方案用 `./wf plan create --link <ID>` 或 `./wf idea promote`。
 - **本地资源清理（`coding`）**：若用户同时授权清理本地工作树、分支或停服，衔接 **`wf-cleanup`** 执行。

@@ -50,6 +50,18 @@ class DoctorPhase1Tests(Sandbox):
         self.assertIn("smoke@1", errors)
         self.assertIn("ghost_helper.py", errors)
 
+    def test_doctor_warns_actionable_fix_when_active_repo_missing_test_phases(self):
+        """active git 仓未声明 testPhases 时，doctor 告警须明确说明 delivery 影响与补齐路径。"""
+        cfg_path = self.home / "work" / self.WORK / "config/repos.json"
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        cfg["repos"][0].pop("testPhases", None)
+        cfg_path.write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
+        report = self.doctor()
+        joined = "\n".join(report["warnings"])
+        self.assertIn("未声明 testPhases", joined)
+        self.assertIn("delivery", joined)
+        self.assertIn("local/test.sh", joined)
+
 
 if __name__ == "__main__":
     unittest.main()

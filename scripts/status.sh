@@ -109,6 +109,7 @@ def git(repo: Path, *args: str) -> tuple[int, str]:
         ["git", "--no-optional-locks", "-C", str(repo), *args],
         capture_output=True,
         text=True,
+        env=dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null"),
     )
     return res.returncode, res.stdout
 

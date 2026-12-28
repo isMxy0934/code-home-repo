@@ -264,6 +264,7 @@ class MultiWorkIsolationPhase3Tests(CLI):
         (bad / "work.json").write_text("{broken", encoding="utf-8")
         script = self.scripts / "check.sh"
         script.write_bytes((ROOT / "scripts/check.sh").read_bytes())
+        (self.scripts / "test_runner.py").write_bytes((ROOT / "scripts/test_runner.py").read_bytes())
         p = subprocess.run(["bash", script], cwd=self.root, capture_output=True, text=True, env=self.env)
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("Work broken-check 配置异常", p.stderr)
@@ -306,6 +307,7 @@ class MultiWorkIsolationPhase3Tests(CLI):
         shutil.rmtree(self.root / "work")
         script = self.scripts / "check.sh"
         script.write_bytes((ROOT / "scripts/check.sh").read_bytes())
+        (self.scripts / "test_runner.py").write_bytes((ROOT / "scripts/test_runner.py").read_bytes())
         (self.root / "tests").mkdir(exist_ok=True)
         (self.root / "tests/test_fw.py").write_text(
             "import unittest\nclass T(unittest.TestCase):\n    def test_ok(self): self.assertTrue(True)\n",
@@ -331,6 +333,7 @@ class MultiWorkIsolationPhase3Tests(CLI):
         )
         shutil.copy2(ROOT / "scripts/doctor.py", self.scripts)
         shutil.copy2(ROOT / "scripts/project.py", self.scripts)
+        shutil.copy2(ROOT / "scripts/vendor_skills.py", self.scripts)
         (self.scripts / "workflow.json").unlink(missing_ok=True)
         from test_safeguards import strip_pack_skills
         strip_pack_skills(self.root)

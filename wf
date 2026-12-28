@@ -6,6 +6,16 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent / "scripts"))
 
+if len(sys.argv) > 1 and sys.argv[1] == "ui":
+    import wf_ui
+    sys.exit(wf_ui.main(sys.argv[2:]))
+if len(sys.argv) > 3 and sys.argv[1] == "--work" and sys.argv[3] == "ui":
+    import wf_ui
+    sys.exit(wf_ui.main(["--work", sys.argv[2], *sys.argv[4:]]))
+if len(sys.argv) > 2 and sys.argv[1].startswith("--work=") and sys.argv[2] == "ui":
+    import wf_ui
+    sys.exit(wf_ui.main([sys.argv[1], *sys.argv[3:]]))
+
 from workflow.cli import main
 
 if __name__ == "__main__":

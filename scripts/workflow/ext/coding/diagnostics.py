@@ -2,7 +2,16 @@
 import re
 
 CODING_REASONS = (
+    ("DEFAULT_BRANCH_PROTECTED", "禁止通过 gate push 推送至默认分支。", r"禁止通过 gate push 推送至默认分支"),
+    ("PUSH_TARGET_PREFIX_FORBIDDEN", "跨分支推送仅允许配置的 quickDeployPrefix 前缀，请核对目标分支或 branchPolicy.quickDeployPrefix。", r"跨分支推送仅允许 .+ 前缀"),
+    ("PUSH_TARGET_INVALID_FORMAT", "目标分支不符合 quickDeployPrefix 命名规范（需使用小写字母、数字和连字符组成的 kebab-case）。", r"目标分支 .+ 不符合 .+ 命名规范"),
+    ("PUSH_TARGET_INVALID", "无效目标分支名，请提供合法的 Git 分支名称。", r"无效目标分支名"),
+    ("PROTECTED_PATH", "变更命中受保护路径（autonomy.protected_paths），禁止 gate land。", r"变更命中受保护路径"),
+    ("TARGET_BRANCH_MISSING", "远端跟踪分支不存在，无法执行 gate land。", r"远端跟踪分支 .* 不存在"),
+    ("NON_FAST_FORWARD", "远端目标分支已前移（非快进），推送已被原子拒绝。", r"non-fast-forward|fetch first|\[rejected\]"),
     ("WORKTREE_PROTECTED", "工作树含需保留的文件，请先核对并迁走。", r"工作树包含需保留的文件|非普通 Finder 文件"),
+    ("UNIT_ONLY_BLOCKED", "当前变更命中集成边界或任务不支持 --unit-only，请运行完整门禁。", r"命中集成边界|仅 light 级任务允许.*--unit-only|未配置 lightTestPhases"),
+    ("GATE_PREFLIGHT", "门禁前置预检未通过，请先逐项清理工作树、分支或基线阻断后再重跑。", r"门禁前置预检未通过"),
     ("WORKTREE_DIRTY", "请先提交工作树中的改动再运行门禁。", r"工作树不干净"),
     ("WORKTREE_MISSING", "找不到唯一的独立工作树，请核对路径或分支。", r"找不到唯一的独立工作树|Repo missing at"),
     ("WORKTREE_UNSAFE", "无法确认工作树完整状态，已保留。", r"不能完整检查工作树状态|无法读取工作树清单"),
@@ -61,10 +70,63 @@ def explain_coding(data):
     if reason is None:
         return None
     details = {"reason": reason}
-    if reason == "WORKTREE_PROTECTED":
+    if reason == "PUSH_TARGET_PREFIX_FORBIDDEN":
+        m_pref = re.search(r"跨分支推送仅允许 ([^\s，]+) 前缀", data)
+        if m_pref:
+            raw_prefix = m_pref[1]
+            if raw_prefix == "<未配置>":
+                details["allowed_prefix"] = None
+                message = "当前仓库未配置 branchPolicy.quickDeployPrefix，禁止跨分支推送；请推送至当前分支或先在仓库清单配置 quickDeployPrefix。"
+            elif re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,63}", raw_prefix) and safe_file(raw_prefix):
+                details["allowed_prefix"] = raw_prefix
+                message = f"跨分支推送仅允许 {raw_prefix} 前缀，请调整目标分支或核对 branchPolicy.quickDeployPrefix。"
+    elif reason == "PUSH_TARGET_INVALID_FORMAT":
+        m_fmt = re.search(r"不符合 ([^\s，]+)<kebab-case> 命名规范", data)
+        if m_fmt:
+            raw_prefix = m_fmt[1]
+            if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,63}", raw_prefix) and safe_file(raw_prefix):
+                details["expected_format"] = f"{raw_prefix}<kebab-case>"
+                message = f"目标分支不符合 {raw_prefix}<kebab-case> 命名规范（前缀后须为小写字母、数字和连字符组成的 kebab-case）。"
+    elif reason == "WORKTREE_PROTECTED":
         found = re.search(r"(?:需保留的文件|Finder 文件) ['\"]([^'\"\n]+)['\"]", data)
         if found and (path := safe_file(found[1])):
             details["file"] = path
+    elif reason == "WORKTREE_DIRTY":
+        m_dirty = re.search(r"工作树不干净（\d+ 项：([^）\n]+)）", data)
+        if m_dirty:
+            files = [safe_file(p.removesuffix(" 等")) for p in m_dirty[1].split(", ")]
+            clean = [f for f in files if f]
+            if clean:
+                details["dirty_files"] = clean
+    elif reason == "GATE_PREFLIGHT":
+        m_pre = re.search(r"门禁前置预检未通过（共 \d+ 项）：([^\n]+)", data)
+        if m_pre:
+            fixed_allow = (
+                "请指定工作树根目录",
+                "工作树与清单中的仓库不匹配",
+                "origin 推送目标与清单不一致",
+                "请使用本地分支",
+            )
+            items = []
+            for part in m_pre[1].split("；"):
+                part = part.strip()
+                if part in fixed_allow:
+                    items.append(part)
+                elif part.startswith("工作树不干净"):
+                    m_d = re.search(r"工作树不干净（(\d+) 项：([^）\n]+)）", part)
+                    if m_d:
+                        clean = [f for p in m_d[2].split(", ") if (f := safe_file(p.removesuffix(" 等")))]
+                        items.append(
+                            f"工作树不干净（{m_d[1]} 项：{', '.join(clean)}）" if clean
+                            else f"工作树不干净（{m_d[1]} 项）"
+                        )
+                    else:
+                        items.append("工作树不干净")
+                elif part.startswith("缺少本地测试脚本："):
+                    name = safe_file(part.partition("：")[2])
+                    items.append(f"缺少本地测试脚本：{name}" if name else "缺少本地测试脚本")
+            if items:
+                details["preflight_issues"] = items[:6]
     elif reason == "PORT_IN_USE":
         match = re.search(r"(?:端口 |EADDRINUSE[^\n]*:)(\d{1,5})\b", data)
         if match and 0 < int(match[1]) <= 65535:

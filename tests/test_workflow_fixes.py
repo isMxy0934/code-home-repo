@@ -58,6 +58,7 @@ class Acceptance(CLI):
         self.assertIn("blocked_run", self.call("task", "check", task, code=4)["gaps"])
 
     def test_corrected_block_preserves_valid_delivery_evidence(self):
+        self.enable_human_signoff()
         ref = self.case()
         task = self.gated_task(ref)
         args = ("verify", "record", "--task", task)
@@ -75,6 +76,7 @@ class Acceptance(CLI):
         return case["id"] + "@1"
 
     def test_checklist_status_and_mixed_suite(self):
+        self.enable_human_signoff()
         ref = self.checklist()
         rate = self.case()
         self.call("case", "suite", "mixed", "--case", ref, "--case", rate)

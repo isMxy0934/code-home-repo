@@ -4,7 +4,7 @@ import re
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from . import registry
+from . import dag, registry
 from .core import CLOSED, Error, fields, require, text, read, digest, now, safe
 
 RUNNER = "error-rate-v1"
@@ -13,9 +13,15 @@ RUNNERS = (RUNNER, CHECKLIST)
 ENVIRONMENTS = ("local", "test", "dev", "sat", "prod")
 
 
-def label(value):
-    require(isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", value),
-            "版本、快照或配置标识无效。")
+LABEL_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}"
+
+
+def label(value, field="版本、快照或配置标识"):
+    require(
+        isinstance(value, str) and re.fullmatch(LABEL_PATTERN, value),
+        f"{field}无效（收到 {value!r}）：须为 1–80 位字母/数字开头，仅含字母、数字及 . _ -（正则 {LABEL_PATTERN}），不能含空格、斜杠或冒号。",
+        expected_pattern=LABEL_PATTERN,
+    )
     return value
 
 
@@ -37,7 +43,8 @@ def rules(data):
     require(type(data.get("hours", 0)) is int and 0 <= data.get("hours", 0) <= 8760,
             "hours 必须是有效整数。")
     require(type(data.get("require_peak", False)) is bool, "require_peak 须为布尔值。")
-    normalized = dict(data, metric=label(data.get("metric")), snapshot=label(data.get("snapshot")),
+    normalized = dict(data, metric=label(data.get("metric"), field="metric"),
+                      snapshot=label(data.get("snapshot"), field="snapshot"),
                       hours=data.get("hours", 0))
     if not normalized.get("require_peak"):
         normalized.pop("require_peak", None)
@@ -143,7 +150,7 @@ def record(store, args, data):
             post_delivery = True
     env = args.env or (task and task.get("env"))
     require(env in ENVIRONMENTS, "需要明确环境。")
-    candidate = label(args.candidate or (task and task.get("candidate")))
+    candidate = label(args.candidate or (task and task.get("candidate")), field="candidate")
     if args.suite:
         require(not args.case, "套件和单项用例不能同时指定。")
         cases = pinned(store, args.suite, "suite")["cases"]
@@ -160,8 +167,8 @@ def record(store, args, data):
             owners = store.get(ref.partition("@")[0])["repos"]
             require(set(owners).issubset(task["repos"]), "用例超出任务的仓库范围。")
     source = "reported"
-    baseline = label(args.baseline) if args.baseline else None
-    config = label(args.config)
+    baseline = label(args.baseline, field="baseline") if args.baseline else None
+    config = label(args.config, field="config")
     comparisons = {}
     dataset = None
     window = None
@@ -172,7 +179,7 @@ def record(store, args, data):
         require(tspec.has_guard("metric_pass") and not tspec.has_guard("git_gate") and candidate != baseline,
                 "只有回测任务可使用离线数据，候选须与基线不同。")
         # 只取已评审配置中的聚合样本。严禁将用户输入作为路径或命令执行。
-        dataset = label(args.dataset)
+        dataset = label(args.dataset, field="dataset")
         replay = read(store.home / "config" / "replays" / (dataset + ".json"))
         data = json.loads(replay)
         fields(data, ("config", "versions"))
@@ -214,12 +221,37 @@ def record(store, args, data):
         old = store.get(supersedes, "verify")
         require(bool(old.get("post_delivery")) == bool(post_delivery),
                 "不能跨结案边界更正验收摘要（结案后验证仅可更正结案后记录）。")
-        require(old["task"] == args.task and old["candidate"] == candidate and old["env"] == env
-                and old["acceptance_rev"] == acceptance_rev and old["dataset"] == dataset
-                and period(old.get("window")) == period(window)
-                and set(old["results"]) == set(cases) and old["source"] == source
-                and old["suite"] == args.suite and old["config"] == config and old["baseline"] == baseline,
-                "只能更正相同范围的结果。")
+        scope_checks = (
+            ("task", old["task"], args.task),
+            ("candidate", old["candidate"], candidate),
+            ("env", old["env"], env),
+            ("acceptance_rev", old["acceptance_rev"], acceptance_rev),
+            ("dataset", old["dataset"], dataset),
+            ("window", period(old.get("window")), period(window)),
+            ("cases", sorted(old["results"]), sorted(cases)),
+            ("source", old["source"], source),
+            ("suite", old["suite"], args.suite),
+            ("config", old["config"], config),
+            ("baseline", old["baseline"], baseline),
+        )
+        mismatched = [k for k, a_val, b_val in scope_checks if a_val != b_val]
+        if mismatched:
+            def _json_val(v):
+                if isinstance(v, tuple):
+                    return [x.isoformat() if hasattr(x, "isoformat") else x for x in v]
+                return v.isoformat() if hasattr(v, "isoformat") else v
+            exp_map = {k: _json_val(a_val) for k, a_val, b_val in scope_checks if k in mismatched}
+            act_map = {k: _json_val(b_val) for k, a_val, b_val in scope_checks if k in mismatched}
+            hint_cmd = f"./wf --work {store.work['name']} verify record --task {args.task}" if args.task else f"./wf --work {store.work['name']} verify record"
+            raise Error(
+                "INVALID_INPUT",
+                f"只能更正相同范围的结果（差异字段：{', '.join(mismatched)}）。若任务环境或修订范围已变更，请不带 --supersedes 登记新验收摘要。",
+                mismatched_fields=mismatched,
+                expected=exp_map,
+                actual=act_map,
+                next_actions=[dict(action="record_fresh_verify", cmd=hint_cmd,
+                                   reason="范围已变更时直接登记新摘要，无需使用 --supersedes")],
+            )
         require(not store.find("verify", field="supersedes", value=supersedes), "已存在更正记录。", "CONFLICT")
         links.append(supersedes)
     out = dict(title=f"{env} · {candidate} · {data.get('summary', runner)}", status=status,
@@ -346,7 +378,8 @@ def ensure_links(ctx):
             else:
                 linked = store.get(link)
                 if linked["kind"] == "plan":
-                    if linked["repos"] and not set(linked["repos"]).issubset(task["repos"]):
+                    from .records import plan_repos_compatible
+                    if not plan_repos_compatible(linked.get("repos"), task.get("repos")):
                         plan_gaps.append(link + ":plan_out_of_scope")
                     elif linked["status"] == "confirmed" or (task["status"] == "done" and linked["status"] == "archived"):
                         plans[link] = linked["version"]
@@ -492,6 +525,229 @@ def _evaluate_signoff(ctx):
             gaps.append(task["id"] + ":needs_confirmation")
 
 
+def _nearest_case_verify(store, task, ref):
+    all_vers = effective_runs([
+        v for v in store.find("verify", linked=task["id"])
+        if v.get("source") != "gate" and not v.get("post_delivery") and ref in (v.get("results") or {})
+    ])
+    if not all_vers:
+        return None
+    passes = [v for v in all_vers if v.get("status") == "pass" and (v["results"][ref] or {}).get("status") == "pass"]
+    pick = passes[0] if passes else all_vers[0]
+    mismatched = []
+    if pick.get("env") != task.get("env"):
+        mismatched.append("env")
+    if task.get("candidate") and pick.get("candidate") != task.get("candidate"):
+        mismatched.append("candidate")
+    if pick.get("acceptance_rev") != task.get("acceptance_rev"):
+        mismatched.append("acceptance_rev")
+    return dict(
+        id=pick["id"],
+        status=pick.get("status"),
+        env=pick.get("env"),
+        candidate=pick.get("candidate"),
+        acceptance_rev=pick.get("acceptance_rev"),
+        executed=pick.get("executed"),
+        mismatched_fields=mismatched,
+    )
+
+
+def _build_check_diagnostics(store, task, gaps, state, repo_paths):
+    work_name = store.work["name"]
+    tid = task["id"]
+    rev = task.get("rev", 1)
+    is_artifact_task = registry.task_type_for(task, store.work).has_guard("artifact_digest")
+    diags = []
+    next_actions = []
+    seen_actions = set()
+
+    def add_action(action, cmd, reason, *, target=None):
+        key = (action, cmd)
+        if key not in seen_actions:
+            seen_actions.add(key)
+            entry = dict(action=action, cmd=cmd, reason=reason)
+            if target is not None:
+                entry["target"] = target
+            next_actions.append(entry)
+
+    for gap in gaps:
+        if gap.endswith(":missing_evidence"):
+            ref = gap[:-len(":missing_evidence")]
+            expected_scope = dict(
+                env=task.get("env"),
+                candidate=task.get("candidate"),
+                acceptance_rev=task.get("acceptance_rev"),
+            )
+            nearest = _nearest_case_verify(store, task, ref)
+            entry = dict(
+                code="missing_evidence",
+                gap=gap,
+                target=ref,
+                expected=expected_scope,
+            )
+            if nearest:
+                entry["nearest"] = nearest
+                entry["mismatched_fields"] = nearest["mismatched_fields"]
+                entry["actual"] = {k: nearest.get(k) for k in ("env", "candidate", "acceptance_rev")}
+                diff_str = ", ".join(f"{k}: task={expected_scope.get(k)} != ver={nearest.get(k)}"
+                                     for k in nearest["mismatched_fields"])
+                entry["reason"] = (
+                    f"已有最近验收记录 {nearest['id']}（status={nearest['status']}），但与当前任务范围不匹配（{diff_str or '未知维度'}）。"
+                )
+                if nearest["mismatched_fields"] == ["env"] and nearest["status"] == "pass":
+                    adv_cmd = f"./wf --work {work_name} task advance {tid} --rev {rev} --env {nearest['env']}"
+                    entry["next_action"] = f"若应按 {nearest['env']} 环境结单，可直接切 env 对齐已有 pass 摘要：{adv_cmd}"
+                    add_action("align_env", adv_cmd, f"切换 env 至 {nearest['env']} 以直接复用已有 pass 摘要 {nearest['id']}")
+                else:
+                    cmd = f"./wf --work {work_name} verify record --task {tid} --case {ref} --input -"
+                    entry["next_action"] = f"请为当前范围（env={task.get('env')}, candidate={task.get('candidate')}, acceptance_rev={task.get('acceptance_rev')}）登记新的 verify 摘要（无需 --supersedes）。"
+                    add_action("record_verify", cmd, f"补录 {ref} 在当前任务范围下的验收摘要")
+            else:
+                entry["actual"] = None
+                entry["reason"] = f"未找到任务 {tid} 在用例 {ref} 上的任何非门禁验收记录。"
+                cmd = f"./wf --work {work_name} verify record --task {tid} --case {ref} --input -"
+                entry["next_action"] = f"执行验收后运行：{cmd}"
+                add_action("record_verify", cmd, f"登记用例 {ref} 的验收摘要")
+            diags.append(entry)
+        elif gap.endswith((":stale_gate", ":missing_gate", ":failed_gate", ":pending_gate")):
+            alias, _, code = gap.partition(":")
+            rpath = repo_paths.get(alias)
+            cmd = f"./wf --work {work_name} gate run {alias} <worktree>"
+            reason_map = {
+                "missing_gate": f"仓库 {alias} 缺少当前分支提交的本地门禁凭据。",
+                "stale_gate": f"仓库 {alias} 门禁凭据已过期（提交、基线、工作树状态或风险策略已变化）。",
+                "failed_gate": f"仓库 {alias} 最近一次门禁重测失败，需修复并重新通过门禁。",
+                "pending_gate": f"仓库 {alias} 存在待完成的门禁重测。",
+            }
+            diags.append(dict(
+                code=code, gap=gap, target=alias,
+                repo_path=rpath,
+                reason=reason_map[code],
+                next_action=cmd,
+            ))
+            add_action("gate_run", cmd, reason_map[code])
+        elif gap in ("missing_code_review", "blocked_code_review", "invalid_code_review"):
+            cr = state["extras"].get("code_review") or {}
+            repos = task.get("repos") or ()
+            tree_args = " ".join(f"--tree {r}=<worktree>" for r in repos) if len(repos) > 1 else "--tree <worktree>"
+            cmd = f"./wf --work {work_name} context --task {tid} {tree_args}"
+            if gap == "blocked_code_review":
+                reason = "当前快照存在未解除的代码审查阻塞；请修复后重审，或由新独立审查者使用 --resolve-review 复核放行。"
+            else:
+                reason = f"代码审查未满足要求（已通过 {cr.get('passed', 0)}/{cr.get('required', 1)} 轮）。"
+            diags.append(dict(
+                code=gap, gap=gap, target=tid,
+                expected=dict(required=cr.get("required")),
+                actual=dict(passed=cr.get("passed"), blocked=cr.get("blocked"), binding_id=cr.get("binding_id")),
+                reason=reason,
+                next_action=cmd,
+            ))
+            add_action("code_review", cmd, reason)
+        elif gap.endswith(":needs_confirmation") or gap.endswith(":invalid_signoff"):
+            code = "invalid_signoff" if gap.endswith(":invalid_signoff") else "needs_confirmation"
+            dig = state.get("review_digest")
+            cmd = f"./wf --work {work_name} task signoff {tid} --rev {rev} --digest {dig or '<review_digest>'}"
+            reason = "尚缺针对最新 review_digest 的人工签收记录（须先取得用户明确批准）。"
+            diags.append(dict(
+                code=code, gap=gap, target=gap.rsplit(":", 1)[0],
+                expected=dict(review_digest=dig),
+                reason=reason,
+                next_action=cmd,
+            ))
+            add_action("task_signoff", cmd, reason)
+        elif gap == "missing_production_window":
+            cmd = f"./wf --work {work_name} task advance {tid} --rev {rev} --case <CASE-ID@V>"
+            reason = "任务携带 production_observation 风险，缺少带 rules.hours>=1 观测窗口的固定版本用例。"
+            diags.append(dict(
+                code=gap, gap=gap, target=tid,
+                expected=dict(has_window=True, hours=">=1"),
+                actual=dict(has_window=bool(state.get("has_window")), cases=task.get("cases", [])),
+                reason=reason,
+                next_action=cmd,
+            ))
+            add_action("bind_production_window_case", cmd, reason)
+        elif gap in ("not_observing_production", "missing_deployment"):
+            cmd = f"./wf --work {work_name} task advance {tid} --rev {rev} --stage observing --env prod --deployed-at <ISO8601> --deploy-source <source>"
+            reason_map = {
+                "not_observing_production": "任务携带 production_observation 风险，需处于 observing 阶段且 env=prod。",
+                "missing_deployment": "任务处于生产观察流，需先固定部署事实（--deployed-at / --deploy-source）。",
+            }
+            diags.append(dict(
+                code=gap, gap=gap, target=tid,
+                expected=dict(stage="observing", env="prod", has_deployment=True),
+                actual=dict(stage=task.get("status"), env=task.get("env"), has_deployment=bool(task.get("deployment"))),
+                reason=reason_map[gap],
+                next_action=cmd,
+            ))
+            add_action("pin_deployment", cmd, reason_map[gap])
+        elif gap == "missing_confirmed_plan":
+            cmd = f"./wf --work {work_name} plan confirm <PLAN-ID> --rev <REV>"
+            reason = "当前标准任务要求关联至少一个已确认（confirmed）的方案。"
+            diags.append(dict(code=gap, gap=gap, target=tid, reason=reason, next_action=cmd))
+            add_action("confirm_plan", cmd, reason)
+        elif gap in ("missing_cases", "missing_cross_repo_case"):
+            cmd = f"./wf --work {work_name} task advance {tid} --rev {rev} --case <CASE-ID@V>"
+            reason = "缺少关联的跨仓固定版本验收用例。" if gap == "missing_cross_repo_case" else "当前任务要求绑定至少一个固定版本验收用例。"
+            diags.append(dict(code=gap, gap=gap, target=tid, reason=reason, next_action=cmd))
+            add_action("bind_case", cmd, reason)
+        elif gap == "missing_candidate":
+            if is_artifact_task:
+                cmd = f"./wf --work {work_name} task advance {tid} --rev {rev} --artifact <path>"
+                reason = "任务尚无绑定产物快照（锁定交付产物 --artifact 后会自动绑定 candidate）。"
+                diags.append(dict(code=gap, gap=gap, target=tid, reason=reason, next_action=cmd))
+                add_action("pin_artifacts", cmd, reason)
+            else:
+                cmd = f"./wf --work {work_name} gate run <alias> <worktree>"
+                reason = "任务尚无绑定候选版本（delivery 任务由 gate run 自动绑定）。"
+                diags.append(dict(code=gap, gap=gap, target=tid, reason=reason, next_action=cmd))
+                add_action("set_candidate", cmd, reason)
+        elif gap in ("missing_artifact", "artifact_changed"):
+            cmd = f"./wf --work {work_name} task advance {tid} --rev {rev} --artifact <path>"
+            reason = (
+                "已锁定产物文件在锁定后发生变化，需核对后重新锁定快照。"
+                if gap == "artifact_changed"
+                else "任务尚未锁定显式交付产物快照（--artifact）。"
+            )
+            diags.append(dict(code=gap, gap=gap, target=tid, reason=reason, next_action=cmd))
+            add_action("pin_artifacts", cmd, reason)
+        elif gap == "missing_conclusion":
+            cmd = f"./wf --work {work_name} task advance {tid} --rev {rev} --conclusion '<结论摘要>'"
+            reason = "任务缺少最终结论（conclusion）。"
+            diags.append(dict(code=gap, gap=gap, target=tid, reason=reason, next_action=cmd))
+            add_action("set_conclusion", cmd, reason)
+        elif gap == "missing_acceptance":
+            cmd = f"./wf --work {work_name} task advance {tid} --rev {rev} --acceptance '<明确验收标准>'"
+            reason = "标准级任务不能沿用默认占位验收标准，请补充明确验收条件。"
+            diags.append(dict(code=gap, gap=gap, target=tid, reason=reason, next_action=cmd))
+            add_action("set_acceptance", cmd, reason)
+        elif gap in ("blocked", "blocked_run"):
+            cmd = f"./wf --work {work_name} task advance {tid} --rev {rev} --blocker ''" if gap == "blocked" else f"./wf --work {work_name} verify record --task {tid} --supersedes <VER-ID> --input -"
+            reason = "任务存在未解除的 blocker 标记。" if gap == "blocked" else "当前候选存在未更正的受阻验证记录。"
+            diags.append(dict(code=gap, gap=gap, target=tid, reason=reason, next_action=cmd))
+            add_action("clear_blocker", cmd, reason)
+        elif gap.startswith("dep:"):
+            _, dep_id, dep_reason = gap.split(":", 2)
+            if dep_reason == "pending":
+                cmd = f"./wf --work {work_name} task check {dep_id}"
+                reason = f"上游依赖任务 {dep_id} 尚未完成（done），请先完成上游任务后再推进当前任务。"
+                diags.append(dict(code="upstream_pending", gap=gap, target=dep_id, reason=reason, next_action=cmd))
+                add_action("check_upstream_task", cmd, reason, target=dep_id)
+            elif dep_reason == "upstream_cancelled":
+                cmd = f"./wf --work {work_name} task link {tid} --rev {rev} --remove-depends-on {dep_id}"
+                reason = f"上游依赖任务 {dep_id} 已取消（cancelled），当前任务已冻结；请评估后解除该依赖或重连替代任务。"
+                diags.append(dict(code="upstream_cancelled", gap=gap, target=dep_id, reason=reason, next_action=cmd))
+                add_action("unlink_cancelled_dependency", cmd, reason, target=dep_id)
+            else:
+                cmd = f"./wf --work {work_name} task link {tid} --rev {rev} --remove-depends-on {dep_id}"
+                reason = f"上游依赖任务 {dep_id} 在当前 Work 中缺失，请清理失效依赖引用。"
+                diags.append(dict(code="missing_dependency", gap=gap, target=dep_id, reason=reason, next_action=cmd))
+                add_action("unlink_missing_dependency", cmd, reason, target=dep_id)
+        else:
+            diags.append(dict(code=gap.rsplit(":", 1)[-1], gap=gap, target=tid,
+                              reason=f"任务存在未满足条件：{gap}。"))
+    return diags, next_actions
+
+
 def check(store, task):
     task = registry.apply_view(task, store.work)
     spec = registry.task_type_for(task, store.work)
@@ -503,11 +759,17 @@ def check(store, task):
         links_scanned=False, plans={}, plan_gaps=[], has_window=False, joint_case=False,
         plan_checked=False, stage_checked=False, cases_checked=False,
         matched={}, confirmations=[], require_signoff=False, review_digest=None,
-        stage_gap_code="stage_not_completable", signoff_on_confirmations=False,
+        stage_gap_code="stage_not_completable",
         extras={}, warnings=[],
     )
     ctx = dict(store=store, doc=task, spec=spec, work=store.work,
                reqs=reqs, req_set=req_set, gaps=gaps, state=state)
+    dep_eval = dag.evaluate_dependencies(store, task)
+    if dep_eval["depends_on"]:
+        state["extras"]["depends_on"] = dep_eval["depends_on"]
+        if dep_eval["blocked_by"]:
+            state["extras"]["blocked_by"] = dep_eval["blocked_by"]
+            gaps.extend(dep_eval["gaps"])
     registry.run_check_hooks("init", ctx)
     ensure_results(ctx)
     ensure_links(ctx)
@@ -524,10 +786,7 @@ def check(store, task):
         _ensure_candidate_and_stage(ctx)
 
     registry.run_check_hooks("after_guards", ctx)
-    if state["signoff_on_confirmations"]:
-        needs_signoff = bool(state["confirmations"]) or ("review_digest" in req_set) or state["require_signoff"]
-    else:
-        needs_signoff = state["require_signoff"]
+    needs_signoff = state["require_signoff"]
 
     if needs_signoff and not gaps:
         _evaluate_signoff(ctx)
@@ -543,10 +802,100 @@ def check(store, task):
         if "blocked" in dedup_gaps:
             warn_list.append("任务存在未解除阻塞（task.blocker），以实时检查结果为准。")
     dedup_warnings = list(dict.fromkeys(warn_list))
+    repo_paths = {r["alias"]: r["path"] for r in getattr(store, "repos", ()) if r.get("alias") in (task.get("repos") or ()) and r.get("path")}
     out = dict(ready=not dedup_gaps, level=task["level"], requirements=reqs, reasons=registry.task_reasons(task, store.work),
-               gaps=dedup_gaps, gates=task.get("gates", {}), evidence=state["matched"], review_digest=state["review_digest"])
+               gaps=dedup_gaps, gates=task.get("gates") or {}, evidence=state["matched"], review_digest=state["review_digest"],
+               rev=task.get("rev"))
+    if repo_paths:
+        out["repo_paths"] = repo_paths
+    if dedup_gaps:
+        diags, next_actions = _build_check_diagnostics(store, task, dedup_gaps, state, repo_paths)
+        out["diagnostics"] = diags
+        if next_actions:
+            out["next_actions"] = next_actions
     if state["extras"]:
         out.update(state["extras"])
     if dedup_warnings:
         out["evidence_warnings"] = dedup_warnings
+    return out
+
+
+def check_closeout(store, task):
+    """一次聚合收尾所需的全部信息：缺口、当前 rev、关联未归档 Plan/Idea/Issue、分支与工作树路径。"""
+    out = check(store, task)
+    work_name = store.work["name"]
+    tid = task["id"]
+    rev = task.get("rev", 1)
+    unarchived_plans = []
+    open_ideas = []
+    open_issues = []
+    candidates = []
+    seen = set()
+    for ref in (task.get("links") or ()):
+        if "@" in ref or ref in seen:
+            continue
+        seen.add(ref)
+        try:
+            candidates.append(store.get(ref))
+        except Error:
+            continue
+    for kind_rev in ("plan", "idea", "issue"):
+        for obj in store.find(kind_rev, linked=tid):
+            if obj["id"] not in seen:
+                seen.add(obj["id"])
+                candidates.append(obj)
+    for obj in candidates:
+        kind = obj.get("kind")
+        if obj.get("status") in CLOSED:
+            continue
+        if kind == "plan":
+            linked_tasks = {t["id"]: t for t in store.find("task", linked=obj["id"])}
+            for pref in (obj.get("links") or ()):
+                if "@" not in pref and pref not in linked_tasks:
+                    try:
+                        sub = store.get(pref)
+                    except Error:
+                        continue
+                    if sub.get("kind") == "task":
+                        linked_tasks[sub["id"]] = sub
+            # 扣除当前任务本身后是否还有其他未闭环任务
+            other_pending = [t["id"] for t in linked_tasks.values()
+                             if t["id"] != tid and t.get("status") not in CLOSED]
+            all_pending = [t["id"] for t in linked_tasks.values() if t.get("status") not in CLOSED]
+            entry = dict(
+                id=obj["id"], rev=obj.get("rev"), status=obj.get("status"), title=obj.get("title", ""),
+                pending_tasks=all_pending,
+                ready_after_this_task=not other_pending,
+            )
+            if not other_pending:
+                entry["archive_cmd"] = f"./wf --work {work_name} plan archive {obj['id']} --rev {obj.get('rev')} --reason '<归档原因>'"
+            unarchived_plans.append(entry)
+        elif kind == "idea":
+            open_ideas.append(dict(
+                id=obj["id"], rev=obj.get("rev"), status=obj.get("status"), title=obj.get("title", ""),
+                archive_cmd=f"./wf --work {work_name} idea archive {obj['id']} --rev {obj.get('rev')} --reason '<归档原因>'",
+            ))
+        elif kind == "issue":
+            open_issues.append(dict(
+                id=obj["id"], rev=obj.get("rev"), status=obj.get("status"), title=obj.get("title", ""),
+            ))
+    repos = task.get("repos") or []
+    branches = dict(task.get("branches") or {})
+    if not branches and task.get("branch") and len(repos) == 1:
+        branches[repos[0]] = task["branch"]
+    closeout_info = dict(
+        task_id=tid,
+        rev=rev,
+        status=task.get("status"),
+        ready=out["ready"],
+        summary_cmd=f"./wf --work {work_name} task summary {tid} --format markdown",
+        unarchived_plans=unarchived_plans,
+        open_ideas=open_ideas,
+        open_issues=open_issues,
+        branches=branches,
+        repo_paths=out.get("repo_paths", {}),
+    )
+    if task.get("status") not in CLOSED:
+        closeout_info["complete_cmd"] = f"./wf --work {work_name} task complete {tid} --rev {rev} --conclusion '<交付结论>'"
+    out["closeout"] = closeout_info
     return out

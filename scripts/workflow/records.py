@@ -4,13 +4,70 @@ import re
 from copy import deepcopy
 from uuid import uuid4
 
-from . import evidence, registry
+from . import dag, evidence, registry
 from .core import (CLOSED, ROOT, Error, brief, digest, expected, fields, lines, now, publish, read,
                    require, safe, text, without_private)
 
 
 PREFIX = {"task": "TASK", "issue": "ISS", "plan": "PLAN", "case": "CASE",
           "verify": "VER", "idea": "IDEA", "feedback": "FB"}
+_PR_INT_RE = re.compile(r"^[1-9][0-9]*$")
+_PR_QUALIFIED_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}#[1-9][0-9]*$")
+
+
+def parse_pr(raw):
+    """解析单个或跨仓多 PR（正整数如 1526，或 repo#num / org/repo#num，支持逗号分隔与重复传入）。"""
+    if raw is None:
+        return None
+    items = raw if isinstance(raw, (list, tuple)) else [raw]
+    tokens = []
+    for item in items:
+        if isinstance(item, int) and not isinstance(item, bool):
+            require(item > 0, f"PR 编号必须是正整数（收到 {item!r}）。")
+            tokens.append(str(item))
+            continue
+        require(isinstance(item, str), f"PR 格式无效（收到 {item!r}）：请传正整数（如 1526）或 repo#num（如 backend#1526）。")
+        parts = [p.strip() for p in item.split(",")]
+        require(parts and all(parts),
+                f"PR 格式无效（收到 {item!r}）：请传正整数（如 1526）或跨仓格式 repo#num（如 backend#1526），多个用逗号分隔或重复传 --pr。")
+        for tok in parts:
+            require(
+                bool(_PR_INT_RE.fullmatch(tok) or _PR_QUALIFIED_RE.fullmatch(tok)),
+                f"PR 格式无效（收到 {tok!r}）：请传正整数（如 1526）或跨仓格式 repo#num（如 backend#1526 / org/repo#1526），多个可用逗号分隔或重复传 --pr。",
+            )
+            tokens.append(tok)
+    dedup = list(dict.fromkeys(tokens))
+    require(dedup, "PR 不能为空：请传正整数（如 1526）或跨仓格式 repo#num（如 backend#1526）。")
+    if len(dedup) == 1:
+        return int(dedup[0]) if _PR_INT_RE.fullmatch(dedup[0]) else dedup[0]
+    return dedup
+
+
+def pr_matches(stored_pr, query_pr):
+    if query_pr is None:
+        return True
+    if stored_pr is None:
+        return False
+    stored_list = stored_pr if isinstance(stored_pr, list) else [stored_pr]
+    query_list = query_pr if isinstance(query_pr, list) else [query_pr]
+    stored_strs = [str(x) for x in stored_list]
+    for q in query_list:
+        qs = str(q)
+        if qs in stored_strs:
+            continue
+        if _PR_INT_RE.fullmatch(qs) and any(s.endswith("#" + qs) for s in stored_strs):
+            continue
+        return False
+    return True
+
+
+def format_pr(stored_pr):
+    if stored_pr is None:
+        return "无"
+    if isinstance(stored_pr, list):
+        return ", ".join(f"`#{x}`" if isinstance(x, int) or _PR_INT_RE.fullmatch(str(x)) else f"`{x}`" for x in stored_pr) or "无"
+    s = str(stored_pr)
+    return f"`#{s}`" if _PR_INT_RE.fullmatch(s) else f"`{s}`"
 
 
 def references(store, refs):
@@ -87,6 +144,33 @@ def section(body, name, replacement=None):
     return (body or "")[:start_body] + replacement.strip() + "\n\n" + (body or "")[end_body:]
 
 
+PLAN_BODY_WARN_BYTES = 24000
+PLAN_REVISE_WARN_VERSION = 4
+
+
+def plan_repos_compatible(plan_repos, task_repos):
+    """允许单仓/子集仓分期 Task 关联包含它的多仓总 Plan，同时保持无关仓库拦截。"""
+    if not plan_repos:
+        return True
+    if not task_repos:
+        return False
+    pset, tset = set(plan_repos), set(task_repos)
+    return pset.issubset(tset) or tset.issubset(pset)
+
+
+def _warn_if_plan_bloated(store, doc):
+    body = doc.get("body") or ""
+    body_bytes = len(body.encode("utf-8"))
+    ver = int(doc.get("version") or 0)
+    if body_bytes > PLAN_BODY_WARN_BYTES or ver >= PLAN_REVISE_WARN_VERSION:
+        msg = (
+            f"方案正文体积（{body_bytes // 1024}KB）或修订版本数（v{ver}）偏高，"
+            "请核对威胁边界与切片粒度，避免在 V1 叠加低 ROI 的过度防御设计。"
+        )
+        if msg not in store.warnings:
+            store.warnings.append(msg)
+
+
 def bind_task(store, doc, refs, suites, *, replace=False):
     """保存套件来源与固定版本清单。验收范围只影响签收，不重置未变用例的证据。"""
     new = references(store, refs)
@@ -98,8 +182,10 @@ def bind_task(store, doc, refs, suites, *, replace=False):
     for ref in set(new):
         obj = store.get(ref.partition("@")[0])
         require(obj["kind"] in ("plan", "issue", "case", "idea"), "任务关联类型无效。")
-        if obj["kind"] in ("case", "plan"):
-            require(set(obj["repos"]).issubset(doc["repos"]), "用例或方案超出任务的仓库范围。")
+        if obj["kind"] == "case":
+            require(set(obj["repos"]).issubset(doc["repos"]), "用例超出任务的仓库范围。")
+        elif obj["kind"] == "plan":
+            require(plan_repos_compatible(obj["repos"], doc["repos"]), "方案超出任务的仓库范围。")
     prior = doc.get("suites", [])
     sources = list(dict.fromkeys(([] if replace else prior) + sources))
     cases = list(dict.fromkeys(([] if replace else doc["cases"]) + [r for r in new if "@" in r]))
@@ -126,6 +212,39 @@ def extend_repos(store, doc, aliases):
     doc["scope_rev"] = doc.get("scope_rev", 0) + 1
 
 
+def _update_task_depends_on(store, doc, wf, add_deps, rm_deps):
+    require(not (set(add_deps) & set(rm_deps)), "同一条 link 命令不能同时添加和移除相同依赖。")
+    cur = list(doc.get("depends_on") or ())
+    if rm_deps:
+        for dep_id in rm_deps:
+            require(dep_id in cur, f"任务当前未依赖 {dep_id}。", "NOT_FOUND")
+        if wf.autonomy.mode == "closed-loop":
+            for dep_id in rm_deps:
+                try:
+                    dep_doc = store.get(dep_id, "task")
+                except Error:
+                    continue
+                if dep_doc["status"] != "cancelled":
+                    raise Error(
+                        "FORBIDDEN",
+                        f"closed-loop 自治模式禁止自动解除正常上游依赖 {dep_id}（status={dep_doc['status']}）；请由人工或切换 supervised 模式解除。",
+                        reason="CLOSED_LOOP_UNLINK_FORBIDDEN",
+                        dependency=dep_id,
+                        dependency_status=dep_doc["status"],
+                    )
+    rm_set = set(rm_deps)
+    merged = [d for d in cur if d not in rm_set]
+    for d in add_deps:
+        if d not in merged:
+            merged.append(d)
+    if add_deps:
+        merged = dag.validate_depends_on(store, doc["id"], merged, existing=set(cur))
+    if merged:
+        doc["depends_on"] = merged
+    else:
+        doc.pop("depends_on", None)
+
+
 def edit_task(store, doc, a):
     if a.action == "deliver":
         if doc["status"] == "cancelled":
@@ -145,6 +264,16 @@ def edit_task(store, doc, a):
     require(doc["status"] not in CLOSED, "已结束任务不可修改。", "READ_ONLY")
     if a.action == "cancel":
         doc.update(status="cancelled", reason=text(a.reason))
+        impacted = dag.active_dependents_of(store, doc["id"])
+        if impacted:
+            a._impacted_dependents = impacted
+            ids_str = ", ".join(item["id"] for item in impacted)
+            msg = (
+                f"任务 {doc['id']} 已取消，但存在 {len(impacted)} 个活跃下游依赖任务受影响（{ids_str}），"
+                "已自动进入 stalled（upstream_cancelled）并触发升级，请尽快人工重连或解除依赖。"
+            )
+            if msg not in store.warnings:
+                store.warnings.append(msg)
         return
     wf = registry.workflow_for(store.work)
     spec = wf.task_type(doc["type"])
@@ -159,8 +288,14 @@ def edit_task(store, doc, a):
         doc["status"] = "done"
         return
     if a.action == "link":
-        require(a.link or a.suite, "需要 --link 或 --suite。")
-        bind_task(store, doc, a.link, a.suite)
+        add_deps = dag.parse_depends_on(getattr(a, "depends_on", None))
+        rm_deps = dag.parse_depends_on(getattr(a, "remove_depends_on", None))
+        require(a.link or a.suite or add_deps or rm_deps,
+                "需要 --link、--suite、--depends-on 或 --remove-depends-on。")
+        if a.link or a.suite:
+            bind_task(store, doc, a.link, a.suite)
+        if add_deps or rm_deps:
+            _update_task_depends_on(store, doc, wf, add_deps, rm_deps)
         return
     adv_ctx = dict(store=store, doc=doc, args=a, spec=spec, work=store.work)
     extend_repos(store, doc, a.add_repo)
@@ -172,6 +307,10 @@ def edit_task(store, doc, a):
         require(not a.candidate, "--artifact 与 --candidate 不能在同一条 advance 命令中同时指定。")
     if a.pr is not None:
         doc["pr"] = a.pr
+    if getattr(a, "title", None) is not None:
+        doc["title"] = text(a.title)
+    if getattr(a, "body", None) is not None:
+        doc["body"] = "" if a.body == "" else text(a.body, 120000)
     if a.decision:
         doc["decisions"].append(text(a.decision, 2048))
     for key in ("blocker", "conclusion", "branch"):
@@ -184,6 +323,8 @@ def edit_task(store, doc, a):
     artifact_pinned = False
     if a.stage:
         stage_spec = spec.validate_transition(doc["status"], a.stage)
+        if stage_spec.name != doc["status"]:
+            dag.require_dependencies_done(store, doc, operation="task", action="advance")
         stage_ctx = dict(store=store, doc=doc, args=a, spec=spec, stage=stage_spec, work=store.work)
         registry.run_guards(stage_spec.enter_guards, stage_ctx, scope="enter")
         registry.run_advance_hooks("before_stage", adv_ctx)
@@ -193,14 +334,13 @@ def edit_task(store, doc, a):
     if a.env and a.env != doc["env"]:
         registry.run_advance_hooks("on_env_change", adv_ctx)
         doc["env"] = a.env
-        doc["acceptance_rev"] += 1
     registry.run_advance_hooks("after_stage", adv_ctx)
     if a.candidate and a.candidate != doc.get("candidate"):
         registry.run_advance_hooks("on_candidate_reset", adv_ctx)
         doc.pop("artifacts", None)
         doc.pop("artifact_digest", None)
         doc.pop("artifact_files", None)
-        doc["candidate"] = evidence.label(a.candidate)
+        doc["candidate"] = evidence.label(a.candidate, field="candidate")
         doc["candidate_reset"] = doc.get("candidate_reset", 0) + 1
         doc["acceptance_rev"] += 1
     if a.acceptance is not None and text(a.acceptance, 2048) != doc["acceptance"]:
@@ -225,11 +365,14 @@ def create(store, a, data, repos):
         spec = wf.task_type(task_type)
         doc.update(status=spec.initial_stage, type=spec.name, env=a.env,
                    acceptance_rev=1, decisions=[], cases=[],
-                   candidate=evidence.label(a.candidate) if a.candidate else None,
+                   candidate=evidence.label(a.candidate, field="candidate") if a.candidate else None,
                    branch=text(a.branch) if a.branch else None, pr=a.pr)
         ctx = dict(store=store, doc=doc, args=a, data=data, repos=repos, spec=spec, work=store.work)
         registry.run_guards(spec.create_guards, ctx, scope="create")
         bind_task(store, doc, a.link, a.suite)
+        deps = dag.validate_depends_on(store, None, getattr(a, "depends_on", None))
+        if deps:
+            doc["depends_on"] = deps
         registry.run_prepares(spec.create_prepare, ctx)
         doc.setdefault("level", "light")
         doc.setdefault("risk_factors", [])
@@ -243,6 +386,8 @@ def create(store, a, data, repos):
         doc["status"] = "open"
     if kind in ("plan", "case"):
         doc.update(versions=[], version=0)
+    if kind == "plan":
+        _warn_if_plan_bloated(store, doc)
     if kind == "case":
         doc.update(tags=lines(a.tag), rules=evidence.rules(data.get("rules")))
     return doc
@@ -323,8 +468,20 @@ def check_dependents(store, doc, *, resolving=False, external_fix=None, verify_i
             if obj["kind"] == "task":
                 tasks_by_id[obj["id"]] = obj
     tasks = list(tasks_by_id.values())
-    pending = [t["id"] for t in tasks if t["status"] not in CLOSED]
-    require(not pending, "关联任务仍未完成。", "INCOMPLETE", pending=pending)
+    pending_docs = [t for t in tasks if t["status"] not in CLOSED]
+    pending = [t["id"] for t in pending_docs]
+    if pending:
+        work_name = store.work["name"]
+        pending_tasks = [dict(id=t["id"], status=t["status"], rev=t.get("rev"), title=t.get("title", "")) for t in pending_docs]
+        next_acts = [dict(action="check_task", cmd=f"./wf --work {work_name} task check {t['id']}",
+                          reason=f"先完成或取消阻塞任务 {t['id']}（status={t['status']}）") for t in pending_docs[:5]]
+        raise Error(
+            "INCOMPLETE",
+            f"关联任务仍未完成（{', '.join(pending)}），请先完成或取消上述任务后再归档/结案。",
+            pending=pending,
+            pending_tasks=pending_tasks,
+            next_actions=next_acts,
+        )
     if resolving:
         verified = [t for t in tasks if _is_resolving_task(store, t) and t["status"] == "done"
                     and evidence.check(store, t)["ready"]]
@@ -378,7 +535,19 @@ def edit(store, doc, a, data):
         require(doc["status"] not in CLOSED, "记录已结束。", "INVALID_STATE")
         if action == "promote":
             plan = store.get(a.plan, "plan")
-            require(doc["id"] in plan["links"], "方案应先通过 --link 关联想法。")
+            if doc["id"] not in plan["links"]:
+                work_name = store.work["name"]
+                raise Error(
+                    "INVALID_INPUT",
+                    f"方案 {plan['id']} 应先通过 --link 关联想法 {doc['id']}；若该想法已中途并入既有方案，可直接改用 idea archive 归档。",
+                    expected=dict(plan_links_contains=doc["id"]),
+                    actual=dict(plan_id=plan["id"], plan_links=plan.get("links", [])),
+                    next_actions=[dict(
+                        action="idea_archive",
+                        cmd=f"./wf --work {work_name} idea archive {doc['id']} --rev {doc['rev']} --reason '已并入 {plan['id']}'",
+                        reason="想法已并入既有方案时直接归档，无需回改方案 links",
+                    )],
+                )
             doc.update(status="done", reason="已转入 " + plan["id"])
         else:
             doc.update(status="archived", reason=text(a.reason))
@@ -394,6 +563,8 @@ def edit(store, doc, a, data):
             if "rules" in data:
                 doc["rules"] = evidence.rules(data["rules"])
             doc["status"] = "draft"
+            if kind == "plan":
+                _warn_if_plan_bloated(store, doc)
         elif action in ("publish", "confirm"):
             require(doc["status"] == "draft", "只有草稿可以发布。", "INVALID_STATE")
             require(doc["body"], "需要说明文字。")
@@ -523,7 +694,74 @@ def change(store, workspace, a, data):
         doc["_requests"][key] = fingerprint
     if not a.dry_run:
         store.write(doc, prev)
-    return without_private(doc)
+    out = without_private(doc)
+    if kind == "task" and action == "cancel":
+        impacted = getattr(a, "_impacted_dependents", None)
+        if impacted:
+            out["impacted_dependents"] = impacted
+    if prev and kind == "task" and action == "advance":
+        inv, effects = _compute_advance_effects(prev, doc)
+        if inv:
+            out["invalidated"] = inv
+        if effects:
+            out["side_effects"] = effects
+        if a.dry_run and (inv or effects):
+            for eff in effects:
+                if eff["message"] not in store.warnings:
+                    store.warnings.append(eff["message"])
+            if inv:
+                msg = f"本次推进将使历史凭据/范围失效：{', '.join(inv)}。"
+                if msg not in store.warnings:
+                    store.warnings.append(msg)
+        else:
+            for eff in effects:
+                if eff.get("irreversible") and eff["message"] not in store.warnings:
+                    store.warnings.append(eff["message"])
+    return out
+
+
+def _compute_advance_effects(prev, doc):
+    invalidated = []
+    if doc.get("acceptance_rev") != prev.get("acceptance_rev"):
+        invalidated.append("acceptance_rev")
+    if doc.get("candidate_reset", 0) != prev.get("candidate_reset", 0):
+        invalidated.append("candidate_reset")
+    if prev.get("code_review") is not None and doc.get("code_review") is None:
+        invalidated.append("code_review")
+    if prev.get("deployment") is not None and doc.get("deployment") is None:
+        invalidated.append("deployment")
+    if prev.get("gates") and not doc.get("gates"):
+        invalidated.append("gates")
+
+    effects = []
+    prev_risks = set(prev.get("risk_factors") or ())
+    new_risks = set(doc.get("risk_factors") or ())
+    if "production_observation" in (new_risks - prev_risks):
+        effects.append(dict(
+            kind="risk_locked",
+            field="risk_factors",
+            value="production_observation",
+            irreversible=True,
+            message="已锁定 production_observation 风险（自动升级为 standard，须固定部署事实并满足 hours>=1 整小时生产观测窗，切回 --env sat 不会自动移除）。常规发布可直接走 sat 结单 + task deliver 补录 prod 事实。",
+        ))
+    if doc.get("level") != prev.get("level"):
+        effects.append(dict(
+            kind="level_changed",
+            field="level",
+            previous=prev.get("level"),
+            value=doc.get("level"),
+            irreversible=False,
+            message=f"任务风险等级从 {prev.get('level')} 变更为 {doc.get('level')}。",
+        ))
+    if doc.get("env") == "prod" and prev.get("env") != "prod" and "production_observation" not in new_risks:
+        effects.append(dict(
+            kind="env_prod_no_obs_lock",
+            field="env",
+            value="prod",
+            irreversible=False,
+            message="已记录 env=prod（未锁定 1h 生产观测窗）；如需多小时稳定期观测请显式切到 --stage observing 或传 --risk production_observation。",
+        ))
+    return invalidated, effects
 
 
 def resolve_task(store, a):
@@ -534,15 +772,16 @@ def resolve_task(store, a):
         obj = store.get(issue, "issue")
         issue = obj["id"]
     def matches(task):
-        aliases = [a.repo] if a.repo else task["repos"]
-        branches = task.get("branches", {})
+        aliases = [a.repo] if a.repo else (task.get("repos") or [])
+        branches = task.get("branches") or {}
         if a.branch and not any(branches.get(r, task.get("branch")) == a.branch for r in aliases):
             return False
         if a.commit:
-            commits = [task.get("commits", {}).get(r, "") for r in aliases]
+            commits_map = task.get("commits") or {}
+            commits = [commits_map.get(r, "") or "" for r in aliases]
             if not any(c.startswith(a.commit) for c in [task.get("candidate") or "", *commits]):
                 return False
-        return not a.pr or task.get("pr") == a.pr
+        return pr_matches(task.get("pr"), a.pr)
 
     qtext = text(a.query) if a.query is not None else None
     tasks = [t for t in store.find("task", linked=issue, query=qtext, repo=a.repo)
@@ -553,6 +792,38 @@ def resolve_task(store, a):
 
 
 BODY_PREVIEW_LIMIT = 500
+
+
+FEEDBACK_EXCERPT_LIMIT = 120
+
+
+def _feedback_excerpt(body, limit=FEEDBACK_EXCERPT_LIMIT):
+    compact = " ".join((body or "").split())
+    if len(compact) <= limit:
+        return compact
+    return compact[:limit - 3] + "..."
+
+
+def open_feedback_for(store, target_ids, *, limit=10):
+    """查询关联到指定记录 ID 列表的未归档批注/反馈紧凑摘要（按更新时间倒序去重，最多 10 条）。"""
+    seen, items = set(), []
+    for tid in target_ids:
+        if not tid:
+            continue
+        for fb in store.find("feedback", status="open", linked=tid, limit=limit):
+            uid = fb["id"]
+            if uid in seen:
+                continue
+            seen.add(uid)
+            items.append(dict(
+                id=uid,
+                title=fb.get("title", ""),
+                excerpt=_feedback_excerpt(fb.get("body", "")),
+                updated=fb.get("updated", ""),
+            ))
+    items.sort(key=lambda x: x["id"])
+    items.sort(key=lambda x: x["updated"], reverse=True)
+    return items[:limit]
 
 
 def context(store, task):
@@ -624,14 +895,20 @@ def context(store, task):
                 item["conclusion"] = sib["conclusion"][:240]
             if sib.get("decisions"):
                 item["decisions"] = [d[:160] for d in sib["decisions"][-2:]]
+            if sib.get("depends_on"):
+                item["depends_on"] = list(sib["depends_on"])
             siblings.append((sib["status"] == "done" and bool(sib.get("conclusion")), sib.get("updated") or "", item))
     siblings.sort(key=lambda x: x[1], reverse=True)
     siblings.sort(key=lambda x: x[0], reverse=True)
     results = evidence.effective_runs(store.find("verify", linked=task["id"]))[:5]
-    summary = {k: v for k, v in without_private(task).items() if k not in ("body", "schema", "next")}
+    summary = {k: v for k, v in without_private(task).items()
+               if k not in ("body", "schema", "next", "acceptance_digest", "acceptance_ref")}
     out = dict(task=summary, related=related, verifications=[brief(v) for v in results], check=outcome)
     if siblings:
         out["siblings"] = [x[2] for x in siblings[:5]]
+    open_fb = open_feedback_for(store, [task["id"], *plan_ids])
+    if open_fb:
+        out["open_feedback"] = open_fb
     raw_body = (task.get("body") or "").strip()
     if raw_body:
         if len(raw_body) <= BODY_PREVIEW_LIMIT:
@@ -643,3 +920,77 @@ def context(store, task):
             out["body_length"] = len(raw_body)
             out["body_read_hint"] = f"./wf --work {work_name} task show {task['id']}"
     return out
+
+
+def task_summary(store, task, fmt="markdown"):
+    """产出 5 行脱敏单源交付摘要，供外部协作台账（如 Orca Item / PR 描述）直接复用。"""
+    tid = task["id"]
+    repos = task.get("repos") or []
+    gates_map = task.get("gates") or {}
+    gate_parts = []
+    for alias, vid in sorted(gates_map.items()):
+        detail = ""
+        try:
+            run = store.get(vid, "verify")
+            passed = run.get("passed")
+            if isinstance(passed, dict) and passed:
+                detail = " (" + ", ".join(f"{k}={v}" for k, v in passed.items()) + ")"
+        except Error:
+            pass
+        gate_parts.append(f"`{alias}`: `{vid}`{detail}")
+    gates_text = "；".join(gate_parts) if gate_parts else "无"
+
+    outcome = evidence.check(store, task)
+    cr = outcome.get("code_review")
+    if isinstance(cr, dict) and (cr.get("required", 0) > 0 or cr.get("passed", 0) > 0 or cr.get("blocked", 0) > 0):
+        cr_text = f"盲审 `{cr.get('passed', 0)}/{cr.get('required', 0)}`" + ("（已通过）" if cr.get("ready") else "（未就绪）")
+    else:
+        cr_text = "免盲审"
+    non_gate_vers = [
+        v for v in evidence.effective_runs(store.find("verify", linked=tid))
+        if v.get("source") != "gate"
+    ][:5]
+    if non_gate_vers:
+        ver_text = ", ".join(f"`{v['id']}`({v.get('env', '?')}/{v.get('status', '?')})" for v in non_gate_vers)
+    else:
+        ver_text = "无"
+
+    conclusion = " ".join((task.get("conclusion") or "").split())
+    if len(conclusion) > 240:
+        conclusion = conclusion[:237] + "..."
+    repos_text = ", ".join(f"`{r}`" for r in repos) if repos else "无"
+    pr_text = format_pr(task.get("pr"))
+
+    lines_out = [
+        f"- **任务**：`{tid}` {task.get('title', '')}（`{task.get('status')}` / `{task.get('level')}` / `env={task.get('env')}`）",
+        f"- **PR / 仓库**：{pr_text}（{repos_text}）",
+        f"- **门禁**：{gates_text}",
+        f"- **审查 / 验收**：{cr_text}；验收 {ver_text}",
+        f"- **结论**：{conclusion or '待补充'}",
+    ]
+    if fmt == "json":
+        return dict(
+            id=tid,
+            format=fmt,
+            ready=outcome["ready"],
+            fields=dict(
+                id=tid,
+                title=task.get("title", ""),
+                status=task.get("status"),
+                level=task.get("level"),
+                env=task.get("env"),
+                repos=repos,
+                pr=task.get("pr"),
+                gates=gates_map,
+                code_review=cr,
+                verifications=[dict(id=v["id"], env=v.get("env"), status=v.get("status")) for v in non_gate_vers],
+                conclusion=conclusion or None,
+            ),
+        )
+    return dict(
+        id=tid,
+        format=fmt,
+        ready=outcome["ready"],
+        lines=lines_out,
+        markdown="\n".join(lines_out),
+    )

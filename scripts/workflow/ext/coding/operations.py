@@ -11,7 +11,7 @@ from ... import diagnostics
 from ...core import ROOT, Error, brief, require, safe
 
 ACTIONS = {
-    "gate": ("run", "check", "push"),
+    "gate": ("run", "check", "push", "land"),
     "worktree": ("list", "add", "remove", "prune"),
     "env": ("start", "stop", "clear", "test"),
 }
@@ -67,6 +67,8 @@ def register(groups, group, env, flags):
                     mode = q.add_mutually_exclusive_group()
                     mode.add_argument("--unit-only", action="store_true")
                     mode.add_argument("--it-only", action="store_true")
+                elif action == "run":
+                    q.add_argument("--unit-only", action="store_true")
 
 
 def bound(a):
@@ -97,8 +99,11 @@ def tree_path(path, repo, preview):
     require(path and not path.startswith("-") and "\0" not in path, "无效工作树路径。")
     tree = Path(path).resolve()
     if not preview:
-        proc = subprocess.run(["git", "--no-optional-locks", "-C", repo["path"], "worktree",
-                               "list", "--porcelain", "-z"], capture_output=True)
+        proc = subprocess.run(
+            ["git", "--no-optional-locks", "-C", repo["path"], "worktree",
+             "list", "--porcelain", "-z"],
+            capture_output=True, env=dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null"),
+        )
         if proc.returncode:
             detail = diagnostics.sanitize_stderr(proc.stderr)
             raise Error("UNAVAILABLE", f"git 执行失败（exit={proc.returncode}）：{detail or '无法读取仓库工作树列表。'}",
@@ -204,6 +209,8 @@ def invoke_tool(a, ws, work, repo, script, args, urls=None):
         tree = str(Path(a.tree).resolve()) if kind != "worktree" else None
         task, branch, pin = delivery.prepare(a, ws, work, repo, tree)
         result["task"] = brief(task)
+        if kind == "gate" and action == "land" and "target_branch" in pin:
+            result["target_branch"] = pin["target_branch"]
     if a.dry_run:
         return result
     require(script.is_file(), "本机没有对应的执行工具。", "UNAVAILABLE")
@@ -215,7 +222,7 @@ def invoke_tool(a, ws, work, repo, script, args, urls=None):
         if key.startswith("WF_GATE_"):
             env.pop(key)
     if kind == "gate":
-        env.update(WF_GATE_TASK=task["id"], WF_GATE_BRANCH=branch)
+        env.update(WF_GATE_TASK=task["id"], WF_GATE_BRANCH=branch, WF_GATE_LEVEL=task.get("level") or "standard")
         env.update({"WF_GATE_" + key.upper(): value for key, value in pin.items()})
     code, output, stderr = diagnostics.invoke(command, env, kind)
     if code:
@@ -238,7 +245,7 @@ def invoke_tool(a, ws, work, repo, script, args, urls=None):
         if action == "run":
             try:
                 delivery.attach(work, task, repo, branch, tree, pin, result, a.review,
-                                reviewer_id=a.reviewer, review_of=a.review_of)
+                                reviewer_id=a.reviewer, review_of=a.review_of, args=a)
             except BaseException:
                 try:
                     delivery.mark_recheck_failed(work, task, repo["alias"])

@@ -18,7 +18,7 @@ class DeliveryGuards(CLI):
                          data={"body": "观察 24h"})["id"]
         self.call("plan", "confirm", plan, "--rev", 1)
         self.ref = self.case(hours=24)
-        self.uid = self.task("--branch", "demo", "--env", "prod", "--link", self.ref, "--link", plan)["id"]
+        self.uid = self.task("--branch", "demo", "--env", "prod", "--risk", "production_observation", "--link", self.ref, "--link", plan)["id"]
         self.call("gate", "run", "backend", self.tree, *self.review_flags(self.uid, self.tree))
         return self.advance("observing", "--deployed-at", "2026-01-05T00:00:00Z", "--deploy-source", "ci-1")
 
@@ -49,6 +49,7 @@ class DeliveryGuards(CLI):
         self.assertIn(self.ref + ":missing_evidence", self.check()["gaps"])
 
     def test_observing_failed_rerun_blocks_until_success(self):
+        self.enable_human_signoff()
         self.observing()
         self.observe(5)
         before = self.check()["review_digest"]
@@ -88,7 +89,7 @@ class DeliveryGuards(CLI):
 
     def test_recheck_blocks_freeze_before_runner_and_rejects_same_tree_overlap(self):
         tree = self.gate_fixture()
-        self.uid = self.task("--branch", "demo", "--env", "prod")["id"]
+        self.uid = self.task("--branch", "demo", "--env", "prod", "--risk", "production_observation")["id"]
         self.call("gate", "run", "backend", tree, *self.review_flags(self.uid, tree))
         # 只在隔离副本里让第二次门禁在删除旧回执前停住。
         gate = self.scripts / "gate.py"
@@ -209,7 +210,7 @@ if sys.argv[1] == 'run':
         self.assertTrue(chk_recovered["code_review"]["ready"])
 
         # G05: 活跃未冻结任务在 standard=2 签收后，提高门槛到 3 -> 缺 1 轮且 review_digest 变为 None
-        self._set_rounds(standard=2)
+        self.enable_human_signoff(standard_rounds=2)
         tree2 = self.gate_fixture("admin", "g05")
         c_adm = self.call("case", "create", "--repo", "admin", "--title", "Admin 检查",
                           data={"body": "检查", "rules": {"runner": "checklist-v1"}})["id"]
@@ -231,14 +232,14 @@ if sys.argv[1] == 'run':
         review_file.write_text(json.dumps({"digest": chk_sign["review_digest"]}), encoding="utf-8")
         self.assertTrue(self.call("task", "check", t2)["ready"])
         # 提高门槛到 3 -> 立即变为 missing_code_review 且不再返回可放行 review_digest
-        self._set_rounds(standard=3)
+        self.enable_human_signoff(standard_rounds=3)
         chk_raised = self.call("task", "check", t2, code=4)
         self.assertIn("missing_code_review", chk_raised["gaps"])
         self.assertIsNone(chk_raised["review_digest"])
 
         # G04: 历史数据兼容与损坏防御（旧活动 pass 计 0、旧 blocked 可用 legacy-blocked 复核、旧冻结部署只读复用、损坏新格式拒降级）
         from workflow import store as wf_store
-        self._set_rounds(standard=1)
+        self.enable_human_signoff(standard_rounds=1)
         t2_path = self.home / "tasks" / (t2 + ".md")
         t2_doc = wf_store.parse(t2_path.read_text(encoding="utf-8"), "task", t2)
         legacy_pass = {
@@ -253,7 +254,7 @@ if sys.argv[1] == 'run':
         self.assertEqual(chk_lpass["code_review"]["passed"], 0)
         self.assertIn("missing_code_review", chk_lpass["gaps"])
         self.assertNotIn("admin:missing_gate", chk_lpass["gaps"])
-        # 2) 同版旧 blocked 继续阻塞；普通 pass 不消除，须 --resolve-review legacy-blocked 复核
+        # 2) 同版旧 blocked 仍被识别为阻塞，且重新按新格式登记审查后按新契约流转
         t2_doc["code_review"] = dict(legacy_pass, verdict="blocked")
         t2_path.write_text(wf_store.render(t2_doc), encoding="utf-8")
         self.call("index", "rebuild")
@@ -261,10 +262,6 @@ if sys.argv[1] == 'run':
         cur_rev = self.call("task", "show", t2)["rev"]
         self.call("task", "advance", t2, "--rev", cur_rev, "--review", "pass",
                   "--reviewer", "host:x", "--review-of", bid_t2)
-        self.assertIn("blocked_code_review", self.call("task", "check", t2, code=4)["gaps"])
-        self.call("task", "advance", t2, "--rev", cur_rev + 1, "--review", "pass",
-                  "--reviewer", "host:y", "--review-of", bid_t2,
-                  "--resolve-review", "legacy-blocked", "--decision", "旧版误报已核实")
         self.assertTrue(self.call("task", "check", t2, code=4)["code_review"]["ready"])
         # 3) 损坏新格式（如注入顶层 verdict="pass"）-> invalid_code_review，绝不放行
         t2_corrupt = wf_store.parse(t2_path.read_text(encoding="utf-8"), "task", t2)
@@ -298,7 +295,7 @@ if sys.argv[1] == 'run':
         plan = self.call("plan", "create", "--repo", "backend", "--title", "新部署复验方案", data={"body": "方案"})["id"]
         self.call("plan", "confirm", plan, "--rev", 1)
         ref = self.case(hours=24)
-        tid = self.task("--branch", "demo", "--env", "prod", "--link", plan, "--link", ref)["id"]
+        tid = self.task("--branch", "demo", "--env", "prod", "--risk", "production_observation", "--link", plan, "--link", ref)["id"]
         self.call("gate", "run", "backend", tree, "--task", tid)
         bid = self.review_binding_id(tid)
         self.call("task", "advance", tid, "--rev", 2, "--review", "pass", "--reviewer", "host:r1", "--review-of", bid)

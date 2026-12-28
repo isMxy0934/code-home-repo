@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""WorkHub 本地零依赖 stdio MCP 服务入口。"""
+import argparse
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from workflow.mcp_stdio import serve_stdio
+from workflow.mcp_tools import build_server
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        prog="wf-mcp",
+        description="WorkHub 本地零依赖 stdio MCP 服务（透明暴露多领域工作流与技能能力）。",
+    )
+    parser.add_argument(
+        "--profile",
+        choices=("default", "review"),
+        default="default",
+        help="权限配置：default（常规读写闭环）或 review（独立盲审只读硬隔离）。",
+    )
+    parser.add_argument(
+        "--default-work",
+        default=None,
+        help="可选：绑定默认 Work（适合无代码仓 Work 如 studio 的专属接入）。",
+    )
+    parser.add_argument(
+        "--pack",
+        default=None,
+        help="可选：限定仅暴露指定 Pack（如 media / coding）的 Work 与初始化能力。",
+    )
+    args = parser.parse_args(argv)
+    server = build_server(
+        root=ROOT,
+        profile=args.profile,
+        default_work=args.default_work,
+        pack_filter=args.pack,
+    )
+    return serve_stdio(server)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

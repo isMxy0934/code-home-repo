@@ -1,6 +1,6 @@
 # {work} 项目专属规则
 
-> 本文件由 `./wf init` 生成，记录该 Work 的代码风格、改动边界与工具路由；Agent 通过 `./wf work show` 或 `./wf task context` 自动读取。
+> 本文件由 `./wf init` 生成，记录该 Work 的代码风格、改动边界与工具路由；Agent 通过 `./wf context` 自动读取。
 
 ## 仓库与改动边界
 {resource_lines}

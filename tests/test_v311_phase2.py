@@ -25,7 +25,7 @@ class DeliveryStateMachinePhase2Tests(CLI):
     def test_observing_blocked_and_mismatched_review_cannot_bypass_delivery(self):
         """P0: 观察期登记 review blocked 必须阻断；事后用不同 SHA 的 review pass 也不得绕过。"""
         tree = self.gate_fixture("backend", "obs-block")
-        t = self.task("--branch", "obs-block", "--env", "prod")
+        t = self.task("--branch", "obs-block", "--env", "prod", "--risk", "production_observation")
         tid = t["id"]
         t = self._pass_gate_and_review(tid, "backend", tree)
         self.call("task", "advance", tid, "--stage", "observing", "--env", "prod",
@@ -137,7 +137,7 @@ class DeliveryStateMachinePhase2Tests(CLI):
         tree = self.gate_fixture("backend", "ret-impl")
         tested_sha = self.git(tree, "rev-parse", "HEAD")
         for idx, target_stage in enumerate(("implementing", "verifying")):
-            t = self.task("--branch", "ret-impl", "--env", "prod", title=f"退回阶段测试-{idx}")
+            t = self.task("--branch", "ret-impl", "--env", "prod", "--risk", "production_observation", title=f"退回阶段测试-{idx}")
             tid = t["id"]
             t = self._pass_gate_and_review(tid, "backend", tree)
             self.call("task", "advance", tid, "--stage", "observing", "--env", "prod",
@@ -154,7 +154,7 @@ class DeliveryStateMachinePhase2Tests(CLI):
     def test_observing_same_sha_gate_rerun_preserves_proof_only_when_scope_unchanged(self):
         """P1: 观察期对同 SHA 同基线同策略重跑门禁保留凭据；换 SHA 或换基线则清除旧部署凭据。"""
         tree = self.gate_fixture("backend", "obs-rerun")
-        t = self.task("--branch", "obs-rerun", "--env", "prod")
+        t = self.task("--branch", "obs-rerun", "--env", "prod", "--risk", "production_observation")
         tid = t["id"]
         t = self._pass_gate_and_review(tid, "backend", tree)
         self.call("task", "advance", tid, "--stage", "observing", "--env", "prod",

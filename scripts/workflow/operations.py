@@ -4,11 +4,16 @@ import os
 import re
 import sys
 
-from . import diagnostics, registry
+from . import diagnostics, packs, registry
 from .core import ROOT, Error, require, safe
 
-CORE_ACTIONS = {"retro": ("pending", "reviewed", "remind", "stats")}
+CORE_ACTIONS = {"retro": ("pending", "reviewed", "remind", "stats", "run-log")}
 CORE_TOOLS = {"status": "status.sh", "retro": "retro.py", "doctor": "doctor.py"}
+RUN_OUTCOMES = ("merged", "stopped", "rejected")
+RUN_REASONS = (
+    "none", "protected_path", "risk_escalation", "rework_limit", "gate_fail",
+    "effect_not_met", "non_ff", "ambiguous_goal", "env_unavailable", "human_rejected",
+)
 
 
 def tree_flags(works):
@@ -33,6 +38,11 @@ def register(groups, group, env, flags):
         if action == "stats":
             q.add_argument("--days", type=int, default=14, help="统计最近 N 天的脱敏执行事件（默认 14 天）")
             q.add_argument("--all", action="store_true", help="聚合全部 Work 的统计事件")
+        if action == "run-log":
+            q.add_argument("--outcome", required=True, choices=RUN_OUTCOMES, help="运行终态：merged / stopped / rejected")
+            q.add_argument("--reason", required=True, choices=RUN_REASONS, help="固定脱敏原因枚举")
+            q.add_argument("--task", help="可选：关联任务编号 TASK-xxxxxxxxxxxx")
+            q.add_argument("--mode", choices=sorted(packs.AUTONOMY_MODES), help="可选：默认自动读取当前 Work 生效的 autonomy.mode")
     for ext in registry.cli_extensions():
         fn = ext.get("register_groups")
         if fn:
@@ -67,6 +77,13 @@ def run(a, ws, work):
         args.extend(["--days", str(a.days)])
         if not getattr(a, "all", False):
             args.extend(["--work", work["name"]])
+    elif action == "run-log":
+        if a.task is not None:
+            require(re.fullmatch(r"TASK-[a-f0-9]{12}", a.task), "任务编号格式无效。")
+        mode = a.mode if a.mode is not None else packs.resolve_workflow(work).autonomy.mode
+        args.extend(["--work", work["name"], "--outcome", a.outcome, "--reason", a.reason, "--mode", mode])
+        if a.task is not None:
+            args.extend(["--task", a.task])
     elif kind == "doctor":
         args = ["--json"] + [f"--{k}" for k in ("local", "strict") if getattr(a, k)]
     elif getattr(a, "all", False):
@@ -87,7 +104,7 @@ def run(a, ws, work):
         raise Error("INCOMPLETE", message, operation=kind, action=action, exit_code=code, details=details)
     if action == "pending":
         return [json.loads(line) for line in output.splitlines()]
-    if action == "stats":
+    if action in ("stats", "run-log"):
         return json.loads(output)
     result["summary"] = re.sub(r"\x1b\[[0-9;]*m", "", output)
     return result

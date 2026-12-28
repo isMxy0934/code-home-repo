@@ -25,7 +25,7 @@ DEFAULT_REPLAY = {
 
 
 def _git_readonly(path, *args):
-    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_CONFIG_GLOBAL="/dev/null")
     try:
         p = subprocess.run(
             ["git", "--no-optional-locks", "-C", str(path), *args],
@@ -60,7 +60,111 @@ def _detect_context_files(path):
     return found
 
 
-def _parse_repo_spec(raw, mode, warnings):
+def _git_exec(path, *args, commit_identity=False):
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_CONFIG_GLOBAL="/dev/null")
+    cmd = ["git", "--no-optional-locks", "-C", str(path)]
+    if commit_identity:
+        cmd.extend(["-c", "user.name=home-repo", "-c", "user.email=local@home-repo.invalid", "-c", "commit.gpgsign=false"])
+    cmd.extend(args)
+    p = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=15)
+    if p.returncode != 0:
+        detail = (p.stderr or p.stdout or "").strip()
+        raise Error("UNAVAILABLE", f"git {' '.join(args[:3])} 执行失败：{detail[:240] or '未知错误'}")
+    return p.stdout.strip()
+
+
+def _starter_test_sh():
+    return """#!/usr/bin/env bash
+set -euo pipefail
+# 自动探测并执行项目测试门禁（可按项目演进随时替换）
+if [ -f package.json ]; then
+  [ -d node_modules ] || npm install --no-audit --no-fund >/dev/null
+  if node -e 'const p=require("./package.json"); process.exit(p.scripts&&p.scripts.typecheck?0:1)'; then
+    npm run typecheck
+  fi
+  if node -e 'const p=require("./package.json"); process.exit(p.scripts&&p.scripts.build?0:1)'; then
+    npm run build
+  fi
+  TMP_OUT="$(mktemp)"
+  trap 'rm -f "$TMP_OUT"' EXIT
+  npm test 2>&1 | tee "$TMP_OUT"
+  COUNT="$(python3 - "$TMP_OUT" <<'PY'
+import re, sys
+txt = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+for pat in (
+    r"Tests\\s+(?:\\d+\\s+failed\\s*\\|\\s*)?(\\d+)\\s+passed",
+    r"#\\s*pass\\s+(\\d+)",
+    r"(\\d+)\\s+passed",
+    r"Ran\\s+(\\d+)\\s+tests?",
+):
+    ms = re.findall(pat, txt)
+    if ms:
+        print(int(ms[-1]))
+        sys.exit(0)
+print(0)
+PY
+)"
+  [ "${COUNT:-0}" -gt 0 ] || { echo "未检测到实际通过的测试项，请在 package.json 配置可运行单测的 test 脚本。" >&2; exit 1; }
+  [ -n "${HOME_TEST_RESULTS:-}" ] && printf '{"test": %s}\\n' "$COUNT" > "$HOME_TEST_RESULTS"
+  exit 0
+fi
+if [ -d tests ] && command -v python3 >/dev/null 2>&1; then
+  TMP_OUT="$(mktemp)"
+  trap 'rm -f "$TMP_OUT"' EXIT
+  python3 -m unittest discover -s tests 2>&1 | tee "$TMP_OUT"
+  COUNT="$(python3 - "$TMP_OUT" <<'PY'
+import re, sys
+txt = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+m = re.search(r"Ran\\s+(\\d+)\\s+tests?", txt)
+print(int(m.group(1)) if m else 0)
+PY
+)"
+  [ "${COUNT:-0}" -gt 0 ] || { echo "未检测到实际通过的 Python 单测。" >&2; exit 1; }
+  [ -n "${HOME_TEST_RESULTS:-}" ] && printf '{"test": %s}\\n' "$COUNT" > "$HOME_TEST_RESULTS"
+  exit 0
+fi
+echo "未检测到可执行的测试入口（例如 package.json 或 tests/），请先初始化项目与测试脚本。" >&2
+exit 1
+"""
+
+
+def _bootstrap_local_origin(entry, work_name, target_branch=None):
+    path = Path(entry["path"])
+    top = _git_readonly(path, "rev-parse", "--show-toplevel")
+    is_git = bool(top) and Path(top).resolve() == path
+    if not is_git:
+        _git_exec(path, "init", "-q", "-b", entry["defaultBranch"])
+    branch = _git_readonly(path, "symbolic-ref", "--short", "HEAD") or entry["defaultBranch"] or "main"
+    entry["defaultBranch"] = branch
+    has_commit = bool(_git_readonly(path, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"))
+    if not has_commit:
+        gitignore = path / ".gitignore"
+        if not gitignore.exists():
+            gitignore.write_text("node_modules/\ndist/\n.DS_Store\n*.log\n", encoding="utf-8")
+            _git_exec(path, "add", ".gitignore")
+            _git_exec(path, "commit", "-qm", "chore: initial repository scaffold", commit_identity=True)
+        else:
+            _git_exec(path, "commit", "--allow-empty", "-qm", "chore: initial commit", commit_identity=True)
+    bare = ROOT / ".local" / "remotes" / work_name / f"{entry['name']}.git"
+    bare.parent.mkdir(parents=True, exist_ok=True)
+    if not bare.exists():
+        _git_exec(bare.parent, "init", "-q", "--bare", "-b", branch, str(bare))
+    remote_url = str(bare)
+    existing_origin = _git_readonly(path, "remote", "get-url", "origin")
+    if existing_origin:
+        _git_exec(path, "remote", "set-url", "origin", remote_url)
+    else:
+        _git_exec(path, "remote", "add", "origin", remote_url)
+    _git_exec(path, "push", "-qu", "origin", f"HEAD:refs/heads/{branch}")
+    _git_exec(path, "fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
+    if target_branch and target_branch != branch:
+        _git_exec(path, "push", "-q", "origin", f"HEAD:refs/heads/{target_branch}")
+        _git_exec(path, "fetch", "-q", "origin", f"+refs/heads/{target_branch}:refs/remotes/origin/{target_branch}")
+    entry["remote"] = remote_url
+    return remote_url
+
+
+def _parse_repo_spec(raw, mode, warnings, *, local_origin=False, work_name=None):
     require(isinstance(raw, str) and raw.strip() and "\0" not in raw, "仓库路径参数无效。")
     alias, sep, path_str = raw.partition("=")
     if not sep:
@@ -79,13 +183,18 @@ def _parse_repo_spec(raw, mode, warnings):
     top = _git_readonly(path, "rev-parse", "--show-toplevel")
     is_git = bool(top) and Path(top).resolve() == path
     remote = _git_readonly(path, "remote", "get-url", "origin") if is_git else ""
+    needs_local_origin = False
     if not remote:
-        remote = f"https://example.invalid/{name}.git"
-        warnings.append(
-            f"{alias}: 未检测到 origin 远端地址，已填充占位值 {remote}，请按需在 config/repos.json 中更新。"
-            if is_git else
-            f"{alias}: 目录尚不是 Git 仓库根，已填充占位远端 {remote}。"
-        )
+        if local_origin and mode == "active" and work_name:
+            remote = str(ROOT / ".local" / "remotes" / work_name / f"{name}.git")
+            needs_local_origin = True
+        else:
+            remote = f"https://example.invalid/{name}.git"
+            warnings.append(
+                f"{alias}: 未检测到 origin 远端地址，已填充占位值 {remote}；纯本地项目可加 --local-origin 自动建本地裸远端与门禁。"
+                if is_git else
+                f"{alias}: 目录尚不是 Git 仓库根，已填充占位远端 {remote}；纯本地项目可加 --local-origin 自动初始化。"
+            )
     branch = ""
     if is_git:
         ref = _git_readonly(path, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
@@ -94,7 +203,7 @@ def _parse_repo_spec(raw, mode, warnings):
         if not branch:
             branch = _git_readonly(path, "symbolic-ref", "--short", "HEAD")
     branch = branch or "main"
-    return {
+    entry = {
         "alias": alias,
         "name": name,
         "mode": mode,
@@ -104,6 +213,9 @@ def _parse_repo_spec(raw, mode, warnings):
         "stack": _detect_stack(path),
         "contextFiles": _detect_context_files(path),
     }
+    if needs_local_origin:
+        entry["testPhases"] = ["test"]
+    return entry, needs_local_origin
 
 
 def _parse_dir_spec(raw, mode):
@@ -182,6 +294,8 @@ def _atomic_publish_work(work_dir, files):
                     stream.write(body)
                     stream.flush()
                     os.fsync(stream.fileno())
+                if sub_rel.endswith(".sh"):
+                    os.chmod(target, 0o755)
             if is_empty_dir:
                 work_dir.rmdir()
             os.replace(staged, work_dir)
@@ -200,6 +314,8 @@ def _atomic_publish_work(work_dir, files):
                 created_dirs.append(d)
             existed = target.exists()
             publish(target, body)
+            if sub_rel.endswith(".sh"):
+                os.chmod(target, 0o755)
             if not existed:
                 created_files.append(target)
     except Exception:
@@ -231,6 +347,11 @@ def init_work(ws, args, warnings):
     wf_spec = packs.pack_workflow(pack, root=ROOT)
     default_spec = wf_spec.task_type(wf_spec.default_task_type)
     no_repo = bool(getattr(args, "no_repo", False))
+    local_origin = bool(getattr(args, "local_origin", False))
+    closed_loop = getattr(args, "closed_loop", None)
+    protected_paths = list(getattr(args, "protected_path", None) or ())
+    if protected_paths:
+        require(bool(closed_loop), "--protected-path 须配合 --closed-loop <branch> 使用。")
 
     specs = [(raw, "active") for raw in (args.repo_path or [])] + [(raw, "reference") for raw in (args.ref_path or [])]
     dir_specs = [(raw, "active") for raw in (getattr(args, "dir_path", None) or [])] + [
@@ -238,15 +359,16 @@ def init_work(ws, args, warnings):
     ]
     if no_repo:
         require(not specs, "--no-repo 不能与 --repo-path 或 --ref-path 同时使用。")
+        require(not local_origin, "--local-origin 不能与 --no-repo 同时使用。")
     if dir_specs and not specs and not no_repo and default_spec.requires_resource:
         raise Error(
             "INVALID_INPUT",
             f"当前 Pack ({pack}) 的默认任务需要代码仓库；请同时指定 --repo-path，或显式使用 --no-repo / --pack <无仓Pack>。",
         )
-    repos, dirs = [], []
+    repos, dirs, local_origin_repos = [], [], []
     seen_keys, seen_paths = set(), set()
     for raw, mode in specs:
-        entry = _parse_repo_spec(raw, mode, warnings)
+        entry, needs_lo = _parse_repo_spec(raw, mode, warnings, local_origin=local_origin, work_name=name)
         conflict = seen_keys & {entry["alias"], entry["name"]}
         if conflict:
             raise Error("INVALID_INPUT", f"仓库名或别名重复：{sorted(conflict)[0]}。")
@@ -254,6 +376,8 @@ def init_work(ws, args, warnings):
         seen_keys.update((entry["alias"], entry["name"]))
         seen_paths.add(entry["path"])
         repos.append(entry)
+        if needs_lo:
+            local_origin_repos.append(entry)
     for raw, mode in dir_specs:
         entry = _parse_dir_spec(raw, mode)
         conflict = seen_keys & {entry["alias"], entry["name"]}
@@ -301,13 +425,27 @@ def init_work(ws, args, warnings):
         work["pack"] = pack
     rules_body = packs.rules_template(pack, name, [*repos, *dirs], root=ROOT)
 
+    workflow_override = None
+    if closed_loop is not None:
+        autonomy_cfg = {"mode": "closed-loop", "target_branch": closed_loop}
+        if protected_paths:
+            autonomy_cfg["protected_paths"] = protected_paths
+        workflow_override = {"schema": 1, "autonomy": autonomy_cfg}
+        merged_wf = packs.parse_workflow_dict(workflow_override, expected_pack=pack, base=wf_spec)
+        packs.validate_autonomy_repos(merged_wf, repos)
+
     if repos:
         if args.worktree_dir:
             wt_path = Path(args.worktree_dir).expanduser()
             require(wt_path.is_absolute(), "--worktree-dir 必须是绝对路径。")
             worktree_base = wt_path
+        elif local_origin_repos:
+            worktree_base = ROOT / ".local" / "worktrees" / name
         else:
             worktree_base = base_dir / ".worktrees"
+        if not args.dry_run and local_origin_repos:
+            for entry in local_origin_repos:
+                _bootstrap_local_origin(entry, name, target_branch=closed_loop)
         manifest = {
             "baseDir": str(base_dir),
             "worktreeBaseDir": str(worktree_base),
@@ -325,12 +463,18 @@ def init_work(ws, args, warnings):
             f"work/{name}/config/rules.md": rules_body,
             f"work/{name}/env/README.md": _default_env_readme(name),
         }
+        for entry in local_origin_repos:
+            files[f"work/{name}/env/{entry['name']}/local/test.sh"] = _starter_test_sh()
+        if workflow_override is not None:
+            files[f"work/{name}/config/workflow.json"] = json.dumps(workflow_override, ensure_ascii=False, indent=2) + "\n"
         note = (
             f"已初始化工作空间（Work）'{name}'（pack={pack}），当前管理 {len(repos)} 个仓库"
-            + (f"与 {len(dirs)} 个目录资源。" if dirs else "。") +
-            "一个 Work 对应一个独立空间（如某公司、产品域或个人副业），同一空间下的多个协同仓库（前后端/移动端等）"
-            "可继续写入 config/repos.json 或 config/resources.json 并用 ./wf repo register / ./wf resource register 加入；不同业务域请另建独立 Work 隔离。"
-            "未配置 testPhases 时日常任务、独立 worktree 与代码审查均可正常使用；需要启用确定性推送门禁（./wf gate run）时再按需补充 local/test.sh 与 testPhases。"
+            + (f"与 {len(dirs)} 个目录资源。" if dirs else "。")
+            + (f"已启用自治闭环 closed-loop（target_branch={closed_loop}）。" if closed_loop else "")
+            + ("已为纯本地仓库自动建立本地裸远端与通用测试门禁，可直接开始交付。" if local_origin_repos else
+               "一个 Work 对应一个独立空间（如某公司、产品域或个人副业），同一空间下的多个协同仓库（前后端/移动端等）"
+               "可继续写入 config/repos.json 或 config/resources.json 并用 ./wf repo register / ./wf resource register 加入；不同业务域请另建独立 Work 隔离。"
+               "未配置 testPhases 时可创建任务、使用独立 worktree 与代码审查，但 delivery 任务完成（task complete）与推送门禁（./wf gate run）需先在 config/repos.json 声明 testPhases 并补充可执行 local/test.sh。")
         )
     else:
         if args.worktree_dir:
@@ -345,6 +489,8 @@ def init_work(ws, args, warnings):
             f"work/{name}/config/work.json": json.dumps(work, ensure_ascii=False, indent=2) + "\n",
             f"work/{name}/config/rules.md": rules_body,
         }
+        if workflow_override is not None:
+            files[f"work/{name}/config/workflow.json"] = json.dumps(workflow_override, ensure_ascii=False, indent=2) + "\n"
         note = (
             f"已初始化无代码仓工作空间（Work）'{name}'（pack={pack}）"
             + (f"，已挂载 {len(dirs)} 个目录资源。" if dirs else "。") +
@@ -465,7 +611,7 @@ def run_demo_sandbox():
         steps = []
         shown = invoke(["work", "show"])["result"]
         steps.append(dict(step="work_show", command="./wf --work demo work show",
-                          summary=f"加载演示空间 {shown['name']}，含 {len(shown['repo_details'])} 个示例仓库与专属规则"))
+                          summary=f"加载演示空间 {shown['name']}，含 {len(shown['repo_details'])} 个示例仓库与资源清单"))
 
         case_payload = json.dumps({
             "body": "按同一快照统计 Scope 查询总量和超时次数。",

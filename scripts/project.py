@@ -12,9 +12,9 @@ RESERVED = {"tmp", "scripts", "env", "config", "verify", "ideas", "plans", "issu
             "tasks", "cases", "summaries", "suites", "cross-repo"}
 
 
-def discover_works(root=ROOT):
+def discover_works(root=None):
     """统一发现全部活跃 Work（跳过软链接、已归档与损坏配置，供 doctor/check.sh/work_name 复用）。"""
-    work_root = Path(root) / "work"
+    work_root = (ROOT if root is None else Path(root)) / "work"
     if not work_root.is_dir() or work_root.is_symlink():
         return []
     active, fallback = [], []
@@ -80,7 +80,8 @@ def discover_works(root=ROOT):
     return active or fallback
 
 
-def work_name(root=ROOT):
+def work_name(root=None):
+    root = ROOT if root is None else Path(root)
     name = os.environ.get("WF_WORK")
     if name is not None:
         if not re.fullmatch(r"[a-z][a-z0-9]*(-[a-z0-9]+)*", name):
@@ -94,15 +95,17 @@ def work_name(root=ROOT):
     raise ValueError("未找到可用的 Work，请先创建或设置 WF_WORK")
 
 
-def manifest_path(work=None, root=ROOT):
+def manifest_path(work=None, root=None):
+    root = ROOT if root is None else Path(root)
     w = work or work_name(root)
-    res = Path(root) / "work" / w / "config/resources.json"
+    res = root / "work" / w / "config/resources.json"
     if res.is_file() or res.is_symlink():
         return res
-    return Path(root) / "work" / w / "config/repos.json"
+    return root / "work" / w / "config/repos.json"
 
 
-def load_manifest(work=None, root=ROOT):
+def load_manifest(work=None, root=None):
+    root = ROOT if root is None else Path(root)
     return json.loads(manifest_path(work, root).read_text(encoding="utf-8"))
 
 
@@ -117,8 +120,9 @@ def git_repos(manifest):
     return [r for r in manifest_entries(manifest) if isinstance(r, dict) and r.get("kind", "git") == "git"]
 
 
-def load_work_meta(work, root=ROOT):
-    cfg = Path(root) / "work" / work / "config/work.json"
+def load_work_meta(work, root=None):
+    root = ROOT if root is None else Path(root)
+    cfg = root / "work" / work / "config/work.json"
     if cfg.is_file() and not cfg.is_symlink():
         try:
             data = json.loads(cfg.read_text(encoding="utf-8"))
@@ -147,7 +151,8 @@ def filter_work_repos(repos, work_meta, env=None):
     return list(repos)
 
 
-def repository(key, work=None, root=ROOT):
+def repository(key, work=None, root=None):
+    root = ROOT if root is None else Path(root)
     manifest = load_manifest(work, root)
     matches = [r for r in git_repos(manifest) if key in (r["name"], r["alias"])]
     if len(matches) != 1 or matches[0]["mode"] != "active":

@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 from project import ROOT, remote_id, work_name
+import vendor_skills as vs
 
 
 def strings(values):
@@ -29,6 +30,8 @@ class Doctor:
         self.dir_resources = {}
         self.skills = {}
         self.core_skills = {}
+        self.vendor_manifests = {}
+        self.vendor_skills_report = None
         res_rel = f"work/{self.work}/config/resources.json"
         repo_rel = f"work/{self.work}/config/repos.json"
         self.manifest_rel = res_rel if (self.root / res_rel).is_file() else repo_rel
@@ -73,6 +76,7 @@ class Doctor:
         # 校验当前 Work 的声明式 workflow.json 与 Pack 合法性（含不可降级门禁与 Skill 存在性）
         from workflow import core as wf_core, packs as wf_packs
         work_ctx = {**self.work_meta, "name": self.work}
+        wf = None
         try:
             wf = wf_packs.resolve_workflow(work_ctx, root=self.root)
             self._check_workflow_skills(wf, f"work/{self.work} workflow.json", work_ctx, wf_packs, wf_core)
@@ -93,6 +97,12 @@ class Doctor:
                                                 {"pack": pdir.name}, wf_packs, wf_core)
                 except wf_core.Error as exc:
                     self.errors.append(f"packs/{pdir.name}/workflow.json 校验失败：{exc}")
+
+        for pname, mf in vs.discover_pack_manifests(self.root):
+            try:
+                self.vendor_manifests[pname] = vs.load_manifest(mf, self.root)
+            except ValueError as exc:
+                self.errors.append(f"packs/{pname}/vendor-skills.json 校验失败：{exc}")
 
         no_repo_work = isinstance(self.work_meta.get("repos"), list) and len(self.work_meta["repos"]) == 0
         has_manifest = (self.root / self.manifest_rel).is_file()
@@ -145,7 +155,8 @@ class Doctor:
                     self.errors.append(f"{name} 缺少 {key}")
             branch = repo.get("defaultBranch")
             if isinstance(branch, str) and ("\0" in branch or branch.startswith("-") or subprocess.run(
-                    ["git", "check-ref-format", "refs/heads/" + branch], capture_output=True).returncode):
+                    ["git", "check-ref-format", "refs/heads/" + branch],
+                    capture_output=True, env=dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null")).returncode):
                 self.errors.append(f"{name} defaultBranch 无效")
             context = repo.get("contextFiles")
             if not strings(context) or any(Path(f).is_absolute() or ".." in Path(f).parts for f in context):
@@ -159,18 +170,37 @@ class Doctor:
                 runner = self.env / name / "local/test.sh"
                 phases = repo.get("testPhases")
                 if phases is None:
-                    self.warnings.append(f"{name} 未声明 testPhases，无法使用推送门禁")
+                    self.warnings.append(
+                        f"{name} 未声明 testPhases，无法使用推送门禁与 delivery 交付完成检查"
+                        f"（请在 {self.manifest_rel} 声明 testPhases 并提供可执行 work/{self.work}/env/{name}/local/test.sh）"
+                    )
                 elif not strings(phases) or not phases or len(set(phases)) != len(phases):
                     self.errors.append(f"{name} testPhases 应为非空且不重复的阶段列表")
                 elif not runner.is_file() or not os.access(runner, os.X_OK):
                     self.errors.append(f"{name} 已配置测试门禁但缺少可执行的 local/test.sh")
+                light_phases = repo.get("lightTestPhases")
+                if light_phases is not None:
+                    if (not strings(light_phases) or not light_phases
+                            or len(set(light_phases)) != len(light_phases)
+                            or not isinstance(phases, list) or not set(light_phases) <= set(phases)):
+                        self.errors.append(f"{name} lightTestPhases 应为 testPhases 的非空无重复子集")
+        if wf is not None and wf.autonomy.mode == "closed-loop":
+            allowed = self.aliases if self.aliases is not None else (
+                self.work_meta.get("repos") if isinstance(self.work_meta.get("repos"), list) else None
+            )
+            for repo in self.repos.values():
+                if (allowed is None or repo["alias"] in allowed) and repo.get("defaultBranch") == wf.autonomy.target_branch:
+                    self.errors.append(
+                        f"{repo['name']} autonomy.target_branch ({wf.autonomy.target_branch}) 不能等于默认分支 {repo['defaultBranch']}"
+                    )
 
     def check_local(self, repo):
         name = repo["name"]
         path = Path(repo["path"])
+        git_env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null")
         def git(*args):
             result = subprocess.run(["git", "--no-optional-locks", "-C", path, *args],
-                                    text=True, capture_output=True)
+                                    text=True, capture_output=True, env=git_env)
             return result.stdout.strip() if not result.returncode else ""
         if not path.is_dir() or Path(git("rev-parse", "--show-toplevel") or "/").resolve() != path.resolve():
             self.errors.append(f"{name} 本机 Git 根目录缺失或不匹配 ({path})")
@@ -244,7 +274,8 @@ class Doctor:
                 self.errors.append(f"{key} 缺少必需命令 {', '.join(missing)}")
         if not self.core_skills:
             self.errors.append(".agents/skills 未找到工作流")
-        docs[".agents/rules/core-workflow.md"] = self.read(".agents/rules/core-workflow.md")
+        if (self.root / ".agents/rules/core-workflow.md").exists():
+            docs[".agents/rules/core-workflow.md"] = self.read(".agents/rules/core-workflow.md")
         rules_rel = f"work/{self.work}/config/rules.md"
         if (self.root / rules_rel).exists():
             docs[rules_rel] = self.read(rules_rel)
@@ -411,7 +442,32 @@ class Doctor:
                 path = Path(res["path"])
                 if path.is_symlink() or not path.is_dir():
                     self.errors.append(f"{res['name']} 本地资源目录缺失或不可用 ({path})")
-        return dict(repos=len(self.repos), skills=len(self.skills), errors=self.errors, warnings=self.warnings)
+            pack_name = (self.work_meta.get("pack") or "coding") if isinstance(self.work_meta, dict) else "coding"
+            if pack_name in self.vendor_manifests:
+                installed, missing_optional, missing_required = [], [], []
+                for entry in self.vendor_manifests[pack_name]:
+                    chk = vs.check_installed(self.root, entry)
+                    install_cmd = f"python3 scripts/sync_vendor_skills.py --pack {pack_name} --only {entry['id']}"
+                    if chk["status"] == "installed":
+                        installed.append(dict(id=entry["id"], path=entry["path"], skill_count=chk["skill_count"]))
+                    elif chk["status"] == "missing":
+                        item = dict(id=entry["id"], url=entry["url"], path=entry["path"], install_cmd=install_cmd)
+                        if entry["optional"]:
+                            missing_optional.append(item)
+                        else:
+                            missing_required.append(item)
+                            self.errors.append(f"缺少必需第三方 Skill {entry['id']}（{entry['url']}），可运行：{install_cmd}")
+                    else:
+                        self.errors.append(f"第三方 Skill {entry['id']} 安装异常：{chk['reason']}")
+                self.vendor_skills_report = dict(
+                    installed=installed,
+                    missing_optional=missing_optional,
+                    missing_required=missing_required,
+                )
+        out = dict(repos=len(self.repos), skills=len(self.skills), errors=self.errors, warnings=self.warnings)
+        if self.vendor_skills_report is not None:
+            out["vendor_skills"] = self.vendor_skills_report
+        return out
 
 
 def main():
@@ -428,6 +484,8 @@ def main():
         for label, messages in (("错误", report["errors"]), ("警告", report["warnings"])):
             for message in messages:
                 print(f"{label}  {message}")
+        for item in (report.get("vendor_skills") or {}).get("missing_optional", ()):
+            print(f"提示  缺少可选第三方 Skill {item['id']}（{item['url']}），可运行：{item['install_cmd']}")
         print(f"工作流检查  {report['repos']} 个仓库，{report['skills']} 个工作流，"
               f"{len(report['errors'])} 个错误，{len(report['warnings'])} 个警告")
     return int(bool(report["errors"] or args.strict and report["warnings"]))

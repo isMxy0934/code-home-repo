@@ -8,6 +8,8 @@ import sys
 import tempfile
 import unittest
 
+from _fast_cli import run_wf
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from workflow import bootstrap, core  # noqa: E402
@@ -40,9 +42,8 @@ class BootstrapTests(unittest.TestCase):
         self.env["GIT_CONFIG_GLOBAL"] = "/dev/null"
 
     def run_wf(self, *args, payload=None, code=0, env=None):
-        p = subprocess.run(
-            [str(self.root / "wf"), *map(str, args)],
-            cwd=self.root, input=payload, text=True, capture_output=True,
+        p = run_wf(
+            self.root, args, payload=payload, cwd=self.root,
             env=dict(self.env, **(env or {})), timeout=20,
         )
         self.assertEqual(p.returncode, code, (args, p.stdout[:1500], p.stderr))
@@ -232,6 +233,53 @@ class BootstrapTests(unittest.TestCase):
         parsed = json.loads(files["work/demo/config/repos.json"])
         self.assertEqual(parsed["baseDir"], f"{weird_root}/examples/demo/repos")
         self.assertEqual(parsed["repos"][0]["path"], f"{weird_root}/examples/demo/repos/demo-backend")
+
+    def test_init_local_origin_and_closed_loop_turnkey_ready(self):
+        repo_dir = self.base / "sandbox-game"
+        repo_dir.mkdir()
+        # 1) --dry-run 不落盘也不动目标目录
+        dry = self.run_wf(
+            "init", "game-lab", "--repo-path", str(repo_dir),
+            "--local-origin", "--closed-loop", "auto-dev",
+            "--protected-path", ".github/*", "--dry-run",
+        )
+        self.assertTrue(dry["ok"])
+        self.assertFalse((repo_dir / ".git").exists())
+        self.assertFalse((self.root / "work/game-lab").exists())
+        self.assertIn("work/game-lab/config/workflow.json", dry["result"]["files"])
+        self.assertIn("work/game-lab/env/sandbox-game/local/test.sh", dry["result"]["files"])
+
+        # 2) 正式执行：自动初始化 git、本地裸远端、main 与 auto-dev 分支、workflow.json 与可执行 test.sh
+        real = self.run_wf(
+            "init", "game-lab", "--repo-path", str(repo_dir),
+            "--local-origin", "--closed-loop", "auto-dev",
+            "--protected-path", ".github/*",
+        )
+        self.assertTrue(real["ok"], real)
+        runner = self.root / "work/game-lab/env/sandbox-game/local/test.sh"
+        self.assertTrue(runner.is_file() and os.access(runner, os.X_OK))
+        bare = self.root / ".local/remotes/game-lab/sandbox-game.git"
+        self.assertTrue(bare.is_dir())
+        # 3) context 与 doctor --local --strict 一步全绿（0 errors, 0 warnings）
+        ctx = self.run_wf("--work", "game-lab", "context")
+        self.assertEqual(ctx["result"]["autonomy"], {
+            "mode": "closed-loop",
+            "target_branch": "auto-dev",
+            "protected_paths": [".github/*"],
+        })
+        doc = self.run_wf("--work", "game-lab", "doctor", "--local", "--strict")
+        self.assertTrue(doc["ok"], doc)
+        self.assertEqual(doc["result"]["project"]["errors"], [])
+        self.assertEqual(doc["result"]["project"]["warnings"], [])
+
+        # 4) --closed-loop 禁止指定默认分支或 media Pack
+        bad_dir = self.base / "bad-game"
+        bad_dir.mkdir()
+        bad_branch = self.run_wf("init", "bad-lab", "--repo-path", str(bad_dir), "--local-origin", "--closed-loop", "main", code=2)
+        self.assertEqual(bad_branch["error"]["code"], "INVALID_DATA")
+        if (ROOT / "packs/media/workflow.json").is_file():
+            bad_media = self.run_wf("init", "bad-media", "--pack", "media", "--no-repo", "--closed-loop", "auto-dev", code=2)
+            self.assertEqual(bad_media["error"]["code"], "INVALID_DATA")
 
 
 if __name__ == "__main__":

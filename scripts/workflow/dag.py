@@ -1,0 +1,312 @@
+"""极薄 Task DAG 校验、依赖门禁与队列/急刹信号派生（纯标准库，微内核不可绕过不变量）。"""
+import re
+
+from . import registry
+from .core import CLOSED, Error, require
+
+TASK_ID_RE = re.compile(r"^TASK-[a-f0-9]{12}$")
+
+
+def parse_depends_on(raw):
+    """解析并规范化 depends_on 列表（支持逗号分隔或重复传参），去重保序。"""
+    if raw is None:
+        return []
+    items = raw if isinstance(raw, (list, tuple)) else [raw]
+    out = []
+    for item in items:
+        require(isinstance(item, str), f"依赖任务 ID 必须是字符串（收到 {item!r}）。")
+        parts = [p.strip() for p in item.split(",")]
+        require(parts and all(parts), f"依赖任务 ID 不能为空（收到 {item!r}）。")
+        for tok in parts:
+            require(
+                bool(TASK_ID_RE.fullmatch(tok)),
+                f"依赖任务 ID 格式无效（收到 {tok!r}）：须为 TASK-xxxxxxxxxxxx。",
+                expected_pattern=TASK_ID_RE.pattern,
+            )
+            if tok not in out:
+                out.append(tok)
+    return out
+
+
+def _rework_limit_warning(task, work=None):
+    if not task.get("code_review") and not task.get("_blocked_review_bindings"):
+        return None
+    for ext in registry.cli_extensions():
+        fn = ext.get("rework_fuse_warning")
+        if fn:
+            warn = fn(task, work)
+            if warn:
+                return warn
+    return None
+
+
+def dependents_of(store, task_id):
+    return [row[0] for row in store.db.execute("SELECT src FROM deps WHERE dst=? ORDER BY src", (task_id,))]
+
+
+def active_dependents_of(store, task_id):
+    impacted = []
+    for src in dependents_of(store, task_id):
+        try:
+            doc = store.get(src, "task")
+        except Error:
+            continue
+        if doc["status"] not in CLOSED:
+            impacted.append(dict(id=doc["id"], title=doc.get("title", ""), status=doc["status"], rev=doc.get("rev")))
+    return impacted
+
+
+def _find_cycle_from(adj, start):
+    visited = set()
+    for first in adj.get(start, ()):
+        if first == start:
+            return [start, start]
+        stack = [(first, [start, first])]
+        while stack:
+            node, path = stack.pop()
+            if node in visited:
+                continue
+            visited.add(node)
+            for nxt in adj.get(node, ()):
+                if nxt == start:
+                    return path + [start]
+                if nxt not in visited:
+                    stack.append((nxt, path + [nxt]))
+    return None
+
+
+def validate_depends_on(store, task_id, raw_deps, *, existing=()):
+    """在锁内刷新索引后校验依赖合法性（格式、同 Work 存在性、禁自依赖、禁新建 cancelled 依赖与 DFS 环检测）。"""
+    deps = parse_depends_on(raw_deps)
+    if not deps:
+        return []
+    if hasattr(store, "refresh"):
+        store.refresh()
+    existing_set = set(existing)
+    for dep_id in deps:
+        if task_id is not None and dep_id == task_id:
+            raise Error("CONFLICT", f"任务不能依赖自身：{dep_id}。", cycle=[task_id, task_id])
+        dep = store.get(dep_id, "task")
+        if dep_id not in existing_set:
+            require(dep["status"] != "cancelled", f"不能新建对已取消任务 {dep_id} 的依赖。", "INVALID_STATE")
+    if task_id is not None:
+        adj = {}
+        for src, dst in store.db.execute("SELECT src, dst FROM deps"):
+            adj.setdefault(src, []).append(dst)
+        adj[task_id] = list(deps)
+        cycle = _find_cycle_from(adj, task_id)
+        if cycle:
+            raise Error("CONFLICT", f"检测到任务依赖环：{' -> '.join(cycle)}。", cycle=cycle)
+    return deps
+
+
+def evaluate_dependencies(store, task):
+    """评估任务依赖状态；无 depends_on 时 O(1) 短路，严格要求上游 status == 'done'。"""
+    deps = list(task.get("depends_on") or ())
+    if not deps:
+        return dict(depends_on=[], blocked_by=[], ready=True, gaps=[])
+    blocked_by, gaps = [], []
+    for dep_id in deps:
+        try:
+            dep = store.get(dep_id, "task")
+        except Error:
+            blocked_by.append(dict(id=dep_id, status=None, reason="missing_dependency"))
+            gaps.append(f"dep:{dep_id}:missing_dependency")
+            continue
+        status = dep["status"]
+        if status == "done":
+            continue
+        reason = "upstream_cancelled" if status == "cancelled" else "pending"
+        blocked_by.append(dict(id=dep_id, title=dep.get("title", ""), status=status, reason=reason))
+        gaps.append(f"dep:{dep_id}:{reason}")
+    return dict(depends_on=deps, blocked_by=blocked_by, ready=not blocked_by, gaps=gaps)
+
+
+def require_dependencies_done(store, task, *, operation=None, action=None):
+    """不可绕过依赖门禁：任一上游未 done 时立即硬阻断。"""
+    if not task.get("depends_on"):
+        return
+    ev = evaluate_dependencies(store, task)
+    if ev["ready"]:
+        return
+    desc = ", ".join(f"{b['id']}({b['status'] or 'missing'})" for b in ev["blocked_by"])
+    details = dict(reason="UPSTREAM_UNFINISHED", blocked_by=ev["blocked_by"])
+    if operation:
+        details["operation"] = operation
+    if action:
+        details["action"] = action
+    raise Error(
+        "INCOMPLETE",
+        f"前置依赖任务未完成（{desc}），禁止继续推进或执行操作；请先完成上游任务或显式解除依赖。",
+        **details,
+    )
+
+
+def stall_reasons(store, task, *, dep_eval=None, work=None):
+    """纯派生停机/急刹信号，零新增持久化字段。"""
+    if task.get("status") in CLOSED:
+        return []
+    reasons = []
+    warn = _rework_limit_warning(task, work=work)
+    if warn:
+        reasons.append("rework_limit_fused")
+    if task.get("blocker") and (not warn or task["blocker"] != warn):
+        reasons.append("task_blocked")
+    rechecks = task.get("gate_rechecks") or {}
+    if any(isinstance(v, dict) and v.get("status") == "failed" for v in rechecks.values()):
+        reasons.append("failed_gate")
+    ev = evaluate_dependencies(store, task) if dep_eval is None else dep_eval
+    for item in ev["blocked_by"]:
+        if item["reason"] in ("upstream_cancelled", "missing_dependency") and item["reason"] not in reasons:
+            reasons.append(item["reason"])
+    return reasons
+
+
+def _reverse_active_graph(store):
+    rev_adj = {}
+    for src, dst in store.db.execute("SELECT src, dst FROM deps"):
+        rev_adj.setdefault(dst, []).append(src)
+    placeholders = ",".join("?" for _ in CLOSED)
+    active_ids = {
+        row[0] for row in store.db.execute(
+            f"SELECT uid FROM docs WHERE kind='task' AND status NOT IN ({placeholders})",
+            tuple(sorted(CLOSED)),
+        )
+    }
+    return rev_adj, active_ids
+
+
+def attach_task_fields(store, target, doc):
+    """向 task show（单条或批量）附加非空 depends_on / blocked_by / dependents。"""
+    ev = evaluate_dependencies(store, doc)
+    if ev["depends_on"]:
+        target["depends_on"] = ev["depends_on"]
+        if ev["blocked_by"]:
+            target["blocked_by"] = ev["blocked_by"]
+    dpts = dependents_of(store, doc["id"])
+    if dpts:
+        target["dependents"] = dpts
+    return target
+
+
+def _impacted_downstream_count(task_id, rev_adj, active_ids):
+    seen, stack = set(), list(rev_adj.get(task_id, ()))
+    while stack:
+        cur = stack.pop()
+        if cur == task_id or cur in seen or cur not in active_ids:
+            continue
+        seen.add(cur)
+        stack.extend(rev_adj.get(cur, ()))
+    return len(seen)
+
+
+def _classify_task(store, task, rev_adj, active_ids, *, work=None):
+    ev = evaluate_dependencies(store, task)
+    stalls = stall_reasons(store, task, dep_eval=ev, work=work)
+    impacted = _impacted_downstream_count(task["id"], rev_adj, active_ids) if stalls else 0
+    return ev, stalls, impacted
+
+
+def _partition_dag(store, tasks, *, work=None, include_nodes=False):
+    rev_adj, active_ids = _reverse_active_graph(store)
+    done = cancelled = 0
+    ready_tasks, blocked_tasks, stalled_tasks, nodes = [], [], [], []
+    for task in tasks:
+        ev, stalls, impacted = _classify_task(store, task, rev_adj, active_ids, work=work)
+        base = dict(id=task["id"], title=task["title"], status=task["status"])
+        if include_nodes:
+            node = dict(base)
+            if ev["depends_on"]:
+                node["depends_on"] = ev["depends_on"]
+            if ev["blocked_by"]:
+                node["blocked_by"] = ev["blocked_by"]
+            dpts = dependents_of(store, task["id"])
+            if dpts:
+                node["dependents"] = dpts
+            if stalls:
+                node["stall_reasons"] = stalls
+                node["impacted_downstream_count"] = impacted
+                if task.get("blocker"):
+                    node["blocker"] = task["blocker"]
+            nodes.append(node)
+        if task["status"] == "done":
+            done += 1
+            continue
+        if task["status"] == "cancelled":
+            cancelled += 1
+            continue
+        if stalls:
+            stalled_tasks.append(dict(base, stall_reasons=stalls, blocker=task.get("blocker") or None,
+                                      impacted_downstream_count=impacted))
+        if not ev["ready"]:
+            blocked_tasks.append(dict(base, depends_on=ev["depends_on"], blocked_by=ev["blocked_by"]))
+        elif not stalls:
+            ready_tasks.append(dict(base, depends_on=ev["depends_on"]) if ev["depends_on"] else base)
+    return dict(
+        total=len(tasks), done=done, cancelled=cancelled,
+        ready_tasks=ready_tasks, blocked_tasks=blocked_tasks,
+        stalled_tasks=stalled_tasks, nodes=nodes,
+    )
+
+
+def summarize_dag(store, tasks, *, work=None):
+    """生成 dashboard 顶层 dag 队列与急刹汇总。"""
+    part = _partition_dag(store, tasks, work=work, include_nodes=False)
+    return dict(
+        ready_tasks=part["ready_tasks"],
+        blocked_tasks=part["blocked_tasks"],
+        stalled_tasks=part["stalled_tasks"],
+        escalation_needed=bool(part["stalled_tasks"]),
+    )
+
+
+def summarize_plan_dag(store, tasks, *, work=None):
+    """生成 plan show（仅 default 视图）关联任务的 dag_summary。"""
+    part = _partition_dag(store, tasks, work=work, include_nodes=True)
+    return dict(
+        total=part["total"], done=part["done"], cancelled=part["cancelled"],
+        all_done=(part["total"] > 0 and part["done"] == part["total"]),
+        ready=[t["id"] for t in part["ready_tasks"]],
+        blocked=[t["id"] for t in part["blocked_tasks"]],
+        stalled=[t["id"] for t in part["stalled_tasks"]],
+        escalation_needed=bool(part["stalled_tasks"]),
+        nodes=part["nodes"],
+    )
+
+
+def doctor_check_dag(store):
+    """静态检查 deps 表中的悬空依赖引用与依赖环。"""
+    broken = [
+        [src, dst]
+        for src, dst in store.db.execute(
+            "SELECT src, dst FROM deps WHERE dst NOT IN (SELECT uid FROM docs WHERE kind='task')"
+        )
+    ]
+    require(not broken, "存在无法解析的任务依赖（depends_on）。", "INVALID_DATA", missing_dependencies=broken)
+    adj = {}
+    for src, dst in store.db.execute("SELECT src, dst FROM deps ORDER BY src, dst"):
+        adj.setdefault(src, []).append(dst)
+    color = {}
+    for start in sorted(adj):
+        if color.get(start, 0) != 0:
+            continue
+        color[start] = 1
+        path = [start]
+        stack = [(start, iter(adj.get(start, ())))]
+        while stack:
+            node, it = stack[-1]
+            try:
+                nxt = next(it)
+            except StopIteration:
+                color[node] = 2
+                path.pop()
+                stack.pop()
+                continue
+            state = color.get(nxt, 0)
+            if state == 1:
+                cycle = path[path.index(nxt):] + [nxt]
+                raise Error("INVALID_DATA", f"检测到任务依赖环：{' -> '.join(cycle)}。", cycle=cycle)
+            if state == 0:
+                color[nxt] = 1
+                path.append(nxt)
+                stack.append((nxt, iter(adj.get(nxt, ()))))

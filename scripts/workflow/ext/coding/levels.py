@@ -7,11 +7,13 @@ from ... import registry
 from ...core import Error, digest, require, text
 
 LEVELS = ("light", "standard")
+DEFAULT_MAX_REWORK_ROUNDS = {"light": 1, "standard": 2}
+LARGE_DIFF_FILE_THRESHOLD = 40
+WAIVE_REVIEWER_PREFIX = "owner-waive:"
 REVIEWER_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
-LEGACY_BLOCKED_REF = "legacy-blocked"
 V2_REVIEW_KEYS = frozenset((
     "repos", "commits", "baselines", "scope", "level", "acceptance_digest",
-    "binding_id", "reviews", "legacy_blocked",
+    "binding_id", "reviews",
 ))
 V2_FROZEN_REVIEW_KEYS = V2_REVIEW_KEYS | frozenset(("required",))
 RISKS = ("cross_repo", "database", "public_api", "auth", "critical_business",
@@ -77,7 +79,7 @@ def factors(task, work=None):
         risks.add("cross_repo")
     if supports_replay(spec):
         risks.add("replay")
-    if task["env"] == "prod" or task["status"] == "observing":
+    if task["status"] == "observing" or task.get("deployment"):
         risks.add("production_observation")
     return risks
 
@@ -112,9 +114,9 @@ def view(doc, work=None):
 
 
 def validate_code_review_config(cfg, base_cfg=None, *, path="guard_config.code_review"):
-    """校验 code_review 门禁参数：仅允许 rounds.{light,standard} 正整数且 Work 不得低于 Pack。"""
+    """校验 code_review 门禁参数：rounds.{light,standard} 为下限且 Work 不得低于 Pack；max_rework_rounds 可选，为自动返工上限。"""
     require(isinstance(cfg, dict), f"{path} 缺失或必须是对象。", "INVALID_DATA")
-    extra = sorted(set(cfg) - {"rounds"})
+    extra = sorted(set(cfg) - {"rounds", "max_rework_rounds"})
     require(not extra, f"{path} 包含未知参数：{', '.join(extra)}。", "INVALID_DATA")
     rounds = cfg.get("rounds")
     require(isinstance(rounds, dict), f"{path}.rounds 缺失或必须是对象。", "INVALID_DATA")
@@ -124,7 +126,9 @@ def validate_code_review_config(cfg, base_cfg=None, *, path="guard_config.code_r
     require(not extra_lvl, f"{path}.rounds 包含未知等级：{', '.join(extra_lvl)}。", "INVALID_DATA")
     for lvl in LEVELS:
         val = rounds[lvl]
-        require(type(val) is int and val >= 1, f"{path}.rounds.{lvl} 必须是严格正整数（>= 1）。", "INVALID_DATA")
+        min_val = 0 if lvl == "light" else 1
+        require(type(val) is int and val >= min_val,
+                f"{path}.rounds.{lvl} 必须是不小于 {min_val} 的整数。", "INVALID_DATA")
     if isinstance(base_cfg, dict) and isinstance(base_cfg.get("rounds"), dict):
         base_rounds = base_cfg["rounds"]
         for lvl in LEVELS:
@@ -134,12 +138,21 @@ def validate_code_review_config(cfg, base_cfg=None, *, path="guard_config.code_r
                         f"{path}.rounds.{lvl} 不能从 {base_val} 降到 {rounds[lvl]}。", "INVALID_DATA")
     require(rounds["standard"] >= rounds["light"],
             f"{path}.rounds.standard ({rounds['standard']}) 不得小于 light ({rounds['light']})。", "INVALID_DATA")
+    if "max_rework_rounds" in cfg:
+        caps = cfg.get("max_rework_rounds")
+        require(isinstance(caps, dict) and bool(caps), f"{path}.max_rework_rounds 必须是非空对象。", "INVALID_DATA")
+        extra_cap = sorted(set(caps) - set(LEVELS))
+        require(not extra_cap, f"{path}.max_rework_rounds 包含未知等级：{', '.join(extra_cap)}。", "INVALID_DATA")
+        for lvl, val in caps.items():
+            require(type(val) is int and val >= 1,
+                    f"{path}.max_rework_rounds.{lvl} 必须是严格正整数（>= 1）。", "INVALID_DATA")
 
 
 def validate_reviewer_id(reviewer_id, label="--reviewer"):
     require(isinstance(reviewer_id, str) and bool(REVIEWER_ID_RE.fullmatch(reviewer_id)),
             f"{label} 格式无效（仅允许 1-128 位 ASCII 字母、数字和 ._:-）。")
-    require(reviewer_id != LEGACY_BLOCKED_REF, f"{label} 不能使用保留引用 {LEGACY_BLOCKED_REF}。")
+    require(not reviewer_id.startswith(WAIVE_REVIEWER_PREFIX),
+            f"{label} 不能使用系统保留前缀 {WAIVE_REVIEWER_PREFIX}。")
     return reviewer_id
 
 
@@ -149,17 +162,41 @@ def validate_review_of(binding_id):
     return binding_id
 
 
-def validate_resolve_target(target):
-    require(isinstance(target, str) and (target == LEGACY_BLOCKED_REF or bool(REVIEWER_ID_RE.fullmatch(target))),
-            "--resolve-review 格式无效。")
+def validate_resolve_target(target, label="--resolve-review"):
+    require(isinstance(target, str) and bool(REVIEWER_ID_RE.fullmatch(target)),
+            f"{label} 格式无效。")
     return target
 
 
-def validate_review_cli_args(args, *, allow_resolve=False):
+def _waive_reviewer_id(target):
+    raw = WAIVE_REVIEWER_PREFIX + target
+    if len(raw) <= 128 and REVIEWER_ID_RE.fullmatch(raw):
+        return raw
+    return WAIVE_REVIEWER_PREFIX + digest(target)[:32]
+
+
+def _is_closed_loop(work):
+    return work is not None and registry.workflow_for(work).autonomy.mode == "closed-loop"
+
+
+def validate_review_cli_args(args, *, allow_resolve=False, allow_waive=False):
     verdict = getattr(args, "review", None)
     reviewer = getattr(args, "reviewer", None)
     review_of = getattr(args, "review_of", None)
     resolve_review = getattr(args, "resolve_review", None) if allow_resolve else None
+    waive_review = getattr(args, "waive_review", None) if allow_waive else None
+    if waive_review is not None:
+        require(verdict is None, "--waive-review 不能与 --review 同时使用。")
+        require(reviewer is None and resolve_review is None,
+                "--waive-review 不能与 --reviewer 或 --resolve-review 同时使用。")
+        require(review_of is not None,
+                "使用 --waive-review 豁免阻塞时必须同时提供 --review-of <binding_id>。")
+        validate_resolve_target(waive_review, "--waive-review")
+        validate_review_of(review_of)
+        decision = getattr(args, "decision", None)
+        require(isinstance(decision, str) and bool(decision.strip()),
+                "使用 --waive-review 豁免同版误报阻塞时必须提供 --decision 说明经 Owner 确认的放行理由。")
+        return
     if verdict is None:
         require(reviewer is None and review_of is None and resolve_review is None,
                 "--reviewer、--review-of 与 --resolve-review 必须配合 --review 使用。")
@@ -178,12 +215,93 @@ def validate_review_cli_args(args, *, allow_resolve=False):
 
 
 def required_review_rounds(task, work=None, *, spec=None):
+    wf = registry.workflow_for(work) if work is not None else None
     spec = registry.task_type_for(task, work) if spec is None else spec
     cfg = spec.guard_config.get("code_review")
     validate_code_review_config(cfg, path=f"task_types.{spec.name}.guard_config.code_review")
     lvl = task.get("level") or "light"
     require(lvl in LEVELS, f"未知任务风险等级：{lvl}。", "INVALID_DATA")
-    return cfg["rounds"][lvl]
+    rounds = cfg["rounds"][lvl]
+    if wf is not None and wf.autonomy.mode == "closed-loop":
+        return max(rounds, 1)
+    return rounds
+
+
+def max_rework_rounds(task, work=None, *, spec=None):
+    spec = registry.task_type_for(task, work) if spec is None else spec
+    cfg = spec.guard_config.get("code_review")
+    validate_code_review_config(cfg, path=f"task_types.{spec.name}.guard_config.code_review")
+    lvl = task.get("level") or "light"
+    require(lvl in LEVELS, f"未知任务风险等级：{lvl}。", "INVALID_DATA")
+    caps = cfg.get("max_rework_rounds")
+    if isinstance(caps, dict) and lvl in caps:
+        return caps[lvl]
+    return DEFAULT_MAX_REWORK_ROUNDS[lvl]
+
+
+def _active_resolvers(reviews, work=None):
+    resolve_verdicts = ("pass",) if _is_closed_loop(work) else ("pass", "waived")
+    return {
+        item["resolves"] for item in (reviews or ())
+        if item.get("verdict") in resolve_verdicts and item.get("resolves")
+    }
+
+
+def rework_rounds(doc, work=None):
+    raw = doc.get("_blocked_review_bindings")
+    bindings = list(dict.fromkeys(b for b in (raw or ()) if isinstance(b, str) and b))
+    if _is_closed_loop(work):
+        cr = doc.get("code_review")
+        if isinstance(cr, dict) and isinstance(cr.get("reviews"), list) and isinstance(cr.get("binding_id"), str):
+            active_res = _active_resolvers(cr["reviews"], work=work)
+            has_unres_block = any(
+                item.get("verdict") == "blocked" and item.get("reviewer_id") not in active_res
+                for item in cr["reviews"]
+            )
+            if has_unres_block and cr["binding_id"] not in bindings:
+                bindings.append(cr["binding_id"])
+    return len(bindings)
+
+
+def _last_review_was_blocked(doc, work=None):
+    cr = doc.get("code_review")
+    if not isinstance(cr, dict):
+        return False
+    if _is_legacy_review(cr):
+        return cr.get("verdict") == "blocked"
+    reviews = cr.get("reviews")
+    if not isinstance(reviews, list):
+        return False
+    active_res = _active_resolvers(reviews, work=work)
+    return any(
+        item.get("verdict") == "blocked" and item.get("reviewer_id") not in active_res
+        for item in reviews
+    )
+
+
+def rework_limit_warning(doc, work=None, *, spec=None):
+    spec = registry.task_type_for(doc, work) if spec is None else spec
+    if not supports_review(spec):
+        return None
+    rr = rework_rounds(doc, work=work)
+    mr = max_rework_rounds(doc, work, spec=spec)
+    if rr < mr or not _last_review_was_blocked(doc, work=work):
+        return None
+    return (
+        f"本任务代码审查打回已达上限（{rr}/{mr} 轮），禁止继续无人值守返工重审；"
+        "请先向用户汇报分歧拍板，或对误报阻塞使用 --resolve-review 走独立复核止损。"
+    )
+
+
+def apply_rework_fuse(doc, work=None, *, spec=None):
+    """返回返工上限告警；在 closed-loop 模式下自动写入 blocker 触发硬熔断。"""
+    warn = rework_limit_warning(doc, work, spec=spec)
+    if not warn or work is None:
+        return warn
+    wf = registry.workflow_for(work)
+    if wf is not None and wf.autonomy.mode == "closed-loop" and not doc.get("blocker"):
+        doc["blocker"] = warn
+    return warn
 
 
 def _work_name(work):
@@ -211,11 +329,22 @@ def review_binding(doc, snapshot=None):
 
 
 def review_scope_digest(doc):
-    """对审查覆盖的验收条件与固定用例范围求摘要；普通进度/交接备注不纳入。"""
+    """仅对审查覆盖的验收条件求摘要；固定验收用例（cases）与普通进度备注独立守卫，不令代码审查失效。"""
+    return digest([
+        (doc.get("acceptance") or "").strip(),
+    ])
+
+
+def _legacy_review_scope_digest(doc):
+    """兼容历史已落盘（含 cases）的活跃任务审查记录。"""
     return digest([
         (doc.get("acceptance") or "").strip(),
         sorted(doc.get("cases") or ()),
     ])
+
+
+def _acceptance_digest_matches(doc, recorded_digest, expected_digest):
+    return recorded_digest == expected_digest or recorded_digest == _legacy_review_scope_digest(doc)
 
 
 def review_binding_id(work_name, doc, binding, *, level=None, candidate_reset=None, acceptance_digest=None):
@@ -313,6 +442,11 @@ def reactivate_if_retired(doc, binding, work=None, *, stored_binding=None):
     return True
 
 
+def _record_last_reviewed_commits(doc, commits):
+    if isinstance(commits, dict) and commits:
+        doc["_last_reviewed_commits"] = {r: commits[r] for r in sorted(commits)}
+
+
 def review_target(doc, work=None, *, snapshot=None, spec=None, include_progress=True):
     """计算可供派发与登记的规范审查目标；未启用 code_review 或缺少完整快照时返回 None。"""
     spec = registry.task_type_for(doc, work) if spec is None else spec
@@ -345,24 +479,47 @@ def review_target(doc, work=None, *, snapshot=None, spec=None, include_progress=
         level=target_doc["level"],
         required=req,
     )
+    if isinstance(snapshot, dict) and isinstance(snapshot.get("ancestor_prev_commits"), dict):
+        prev_commits = {}
+        incremental_ranges = {}
+        for alias in binding["repos"]:
+            prev_sha = snapshot["ancestor_prev_commits"].get(alias)
+            cur_sha = binding["commits"][alias]
+            if isinstance(prev_sha, str) and prev_sha and prev_sha != cur_sha:
+                prev_commits[alias] = prev_sha
+                incremental_ranges[alias] = f"{prev_sha}..{cur_sha}"
+        if prev_commits:
+            out["prev_commits"] = prev_commits
+            out["incremental_ranges"] = incremental_ranges
+            out["review_scope_hint"] = (
+                "已验证上次审查提交为当前 HEAD 的祖先，incremental_ranges 可作为返工定位导航；"
+                "审查时仍须结合相关调用链与既有未解决阻塞项核查完整正确性。"
+            )
     if include_progress:
         ev = evaluate_review(
             target_doc, work=work, spec=spec,
             target_snapshot=dict(binding, level=target_doc["level"]),
             required_override=req,
         )
+        rr = rework_rounds(target_doc, work=work)
+        mr = max_rework_rounds(target_doc, work, spec=spec)
         out.update(
             passed=ev["passed"],
             remaining=ev["remaining"],
             blocked=ev["blocked"],
             ready=ev["ready"],
+            rework_rounds=rr,
+            max_rework_rounds=mr,
+            rework_limit_reached=rr >= mr,
         )
+        if ev.get("waived"):
+            out["waived"] = ev["waived"]
     return out
 
 
 def _is_legacy_review(cr):
     return (isinstance(cr, dict) and "verdict" in cr
-            and not ({"reviews", "binding_id", "level", "legacy_blocked"} & set(cr)))
+            and not ({"reviews", "binding_id", "level"} & set(cr)))
 
 
 def _same_snapshot_fields(cr, target):
@@ -400,9 +557,6 @@ def _validate_v2_record(cr, work_name, doc, *, allow_required=False):
     bid = cr.get("binding_id")
     if not isinstance(bid, str) or not REVIEWER_ID_RE.fullmatch(bid):
         return False, False
-    legacy_blocked = cr.get("legacy_blocked", False)
-    if type(legacy_blocked) is not bool:
-        return False, False
     if allow_required and "required" in cr:
         if type(cr["required"]) is not int or cr["required"] < 1:
             return False, False
@@ -416,25 +570,24 @@ def _validate_v2_record(cr, work_name, doc, *, allow_required=False):
         rid = item.get("reviewer_id")
         verdict = item.get("verdict")
         if (not isinstance(rid, str) or not REVIEWER_ID_RE.fullmatch(rid)
-                or rid == LEGACY_BLOCKED_REF or verdict not in ("pass", "blocked")):
+                or verdict not in ("pass", "blocked", "waived")):
             return False, False
         if rid in seen:
             return False, False
         seen[rid] = item
     seen_resolves = set()
     for item in reviews:
+        if item["verdict"] == "waived" and "resolves" not in item:
+            return False, False
         if "resolves" in item:
             target = item["resolves"]
-            if (item["verdict"] != "pass" or not isinstance(target, str)
-                    or target == item["reviewer_id"] or target in seen_resolves):
+            key = (item["verdict"], target)
+            if (item["verdict"] not in ("pass", "waived") or not isinstance(target, str)
+                    or target == item["reviewer_id"] or key in seen_resolves):
                 return False, False
-            if target == LEGACY_BLOCKED_REF:
-                if not legacy_blocked:
-                    return False, False
-            else:
-                if target not in seen or seen[target]["verdict"] != "blocked":
-                    return False, False
-            seen_resolves.add(target)
+            if target not in seen or seen[target]["verdict"] != "blocked":
+                return False, False
+            seen_resolves.add(key)
     cur_reset = int(doc.get("candidate_reset") or 0)
     expected_cur = review_binding_id(work_name, doc, cr, level=lvl, candidate_reset=cur_reset, acceptance_digest=acc_dig)
     if bid == expected_cur:
@@ -494,6 +647,9 @@ def evaluate_review(doc, work=None, *, spec=None, current=None, target_snapshot=
 
     cr = effective.get("code_review") if current is None else current
     if cr is None:
+        if required == 0:
+            return dict(enabled=True, required=0, passed=0, remaining=0,
+                        blocked=0, ready=True, gap=None, binding_id=target_bid)
         return dict(enabled=True, required=required, passed=0, remaining=required,
                     blocked=0, ready=False, gap="missing_code_review", binding_id=target_bid)
     if not isinstance(cr, dict) or not cr:
@@ -505,12 +661,15 @@ def evaluate_review(doc, work=None, *, spec=None, current=None, target_snapshot=
             return dict(enabled=True, required=required, passed=0, remaining=required,
                         blocked=0, ready=False, gap="invalid_code_review", binding_id=target_bid)
         if not review_matches(effective, cr, target_snapshot=target_snapshot):
+            if required == 0:
+                return dict(enabled=True, required=0, passed=0, remaining=0,
+                            blocked=0, ready=True, gap=None, binding_id=target_bid)
             return dict(enabled=True, required=required, passed=0, remaining=required,
                         blocked=0, ready=False, gap="missing_code_review", binding_id=target_bid)
         if verdict == "blocked":
             return dict(enabled=True, required=required, passed=0, remaining=required,
                         blocked=1, ready=False, gap="blocked_code_review", binding_id=target_bid)
-        if allow_legacy_frozen:
+        if allow_legacy_frozen or required == 0:
             return dict(enabled=True, required=required, passed=required, remaining=0,
                         blocked=0, ready=True, gap=None, binding_id=target_bid, historical=True)
         return dict(enabled=True, required=required, passed=0, remaining=required,
@@ -521,50 +680,62 @@ def evaluate_review(doc, work=None, *, spec=None, current=None, target_snapshot=
     if not valid_struct:
         return dict(enabled=True, required=required, passed=0, remaining=required,
                     blocked=0, ready=False, gap="invalid_code_review", binding_id=target_bid)
-    if not matches_reset or cr["level"] != expected_level or cr["acceptance_digest"] != expected_acc:
-        return dict(enabled=True, required=required, passed=0, remaining=required,
-                    blocked=0, ready=False, gap="missing_code_review", binding_id=target_bid)
     matched = review_matches(effective, cr, target_snapshot=target_snapshot)
     reviews = cr["reviews"]
-    active_resolvers = {item["resolves"] for item in reviews if item["verdict"] == "pass" and item.get("resolves")}
+    closed_loop = _is_closed_loop(work)
+    active_resolvers = _active_resolvers(reviews, work=work)
     blocked = sum(1 for item in reviews if item["verdict"] == "blocked" and item["reviewer_id"] not in active_resolvers)
-    if cr.get("legacy_blocked") and LEGACY_BLOCKED_REF not in active_resolvers:
-        blocked += 1
     passed = sum(1 for item in reviews if item["verdict"] == "pass")
-    remaining = max(required - passed, 0)
+    waived = 0 if closed_loop else sum(1 for item in reviews if item["verdict"] == "waived")
+    effective_passed = passed + waived
+    prior_bindings = effective.get("_prior_review_bindings") or ()
+    superseded_commits = effective.get("_superseded_commits") or ()
+    stored_superseded = (
+        target_snapshot is None
+        and (
+            (target_bid and target_bid in prior_bindings)
+            or (effective.get("commits") and commits_digest(effective["commits"]) in superseded_commits)
+        )
+    )
+    cr_superseded = (
+        cr["binding_id"] in prior_bindings
+        or commits_digest(cr["commits"]) in superseded_commits
+    )
+    if not matches_reset or cr["level"] != expected_level or not _acceptance_digest_matches(effective, cr["acceptance_digest"], expected_acc):
+        if required == 0:
+            if blocked > 0 and (matched or (stored_superseded and not cr_superseded)):
+                return dict(enabled=True, required=0, passed=passed, remaining=0,
+                            blocked=blocked, ready=False, gap="blocked_code_review", binding_id=cr["binding_id"])
+            return dict(enabled=True, required=0, passed=0, remaining=0,
+                        blocked=0, ready=True, gap=None, binding_id=target_bid)
+        return dict(enabled=True, required=required, passed=0, remaining=required,
+                    blocked=0, ready=False, gap="missing_code_review", binding_id=target_bid)
+    remaining = max(required - effective_passed, 0)
     if not matched:
-        prior_bindings = effective.get("_prior_review_bindings") or ()
-        superseded_commits = effective.get("_superseded_commits") or ()
-        stored_superseded = (
-            target_snapshot is None
-            and (
-                (target_bid and target_bid in prior_bindings)
-                or (effective.get("commits") and commits_digest(effective["commits"]) in superseded_commits)
-            )
-        )
-        cr_superseded = (
-            cr["binding_id"] in prior_bindings
-            or commits_digest(cr["commits"]) in superseded_commits
-        )
         if stored_superseded and not cr_superseded and blocked > 0:
             return dict(enabled=True, required=required, passed=passed, remaining=remaining,
                         blocked=blocked, ready=False, gap="blocked_code_review", binding_id=cr["binding_id"])
+        if required == 0:
+            return dict(enabled=True, required=0, passed=0, remaining=0,
+                        blocked=0, ready=True, gap=None, binding_id=target_bid)
         return dict(enabled=True, required=required, passed=0, remaining=required,
                     blocked=0, ready=False, gap="missing_code_review", binding_id=target_bid)
     if blocked > 0:
         return dict(enabled=True, required=required, passed=passed, remaining=remaining,
-                    blocked=blocked, ready=False, gap="blocked_code_review", binding_id=cr["binding_id"])
-    if passed < required:
+                    blocked=blocked, waived=waived, ready=False, gap="blocked_code_review", binding_id=cr["binding_id"])
+    if effective_passed < required:
         return dict(enabled=True, required=required, passed=passed, remaining=remaining,
-                    blocked=0, ready=False, gap="missing_code_review", binding_id=cr["binding_id"])
+                    blocked=0, waived=waived, ready=False, gap="missing_code_review", binding_id=cr["binding_id"])
     return dict(enabled=True, required=required, passed=passed, remaining=0,
-                blocked=0, ready=True, gap=None, binding_id=cr["binding_id"])
+                blocked=0, waived=waived, ready=True, gap=None, binding_id=cr["binding_id"])
 
 
 def review_progress(evaluation):
     out = {k: evaluation[k] for k in ("required", "passed", "remaining", "blocked", "ready")}
     if evaluation.get("binding_id"):
         out["binding_id"] = evaluation["binding_id"]
+    if evaluation.get("waived"):
+        out["waived"] = evaluation["waived"]
     if evaluation.get("historical"):
         out["historical"] = True
     return out
@@ -575,9 +746,42 @@ def review_error_message(evaluation):
     if gap == "invalid_code_review":
         return "代码审查记录损坏或存在异常字段，禁止放行，请检查后重新审查。"
     if gap == "blocked_code_review":
-        return f"存在 {evaluation['blocked']} 项未解决的代码审查阻塞，请修复后重审或由新的独立审查者显式复核。"
+        return (f"存在 {evaluation['blocked']} 项未解决的代码审查阻塞，请修复后重审，"
+                "或由新的独立审查者使用 --resolve-review 复核（supervised 模式经 Owner 确认亦可使用 --waive-review 显式豁免）。")
+    waived = evaluation.get("waived") or 0
+    if waived > 0:
+        return (f"代码审查未满足要求：已独立通过 {evaluation['passed']} 轮、显式豁免 {waived} 轮"
+                f"（要求 {evaluation['required']} 轮），还需 {evaluation['remaining']} 位新的独立审查者。")
     return (f"代码审查未满足要求：已通过 {evaluation['passed']}/{evaluation['required']} 轮，"
             f"还需 {evaluation['remaining']} 位新的独立审查者。")
+
+
+def _record_blocked_binding(doc, bid):
+    if not isinstance(bid, str) or not bid:
+        return
+    blocked = list(doc.get("_blocked_review_bindings") or ())
+    if bid not in blocked:
+        blocked.append(bid)
+        doc["_blocked_review_bindings"] = blocked[-32:]
+
+
+def _clear_blocked_binding_if_resolved(doc, record, work=None):
+    reviews = record.get("reviews") or ()
+    active_resolvers = _active_resolvers(reviews, work=work)
+    still_blocked = any(
+        item["verdict"] == "blocked" and item["reviewer_id"] not in active_resolvers
+        for item in reviews
+    )
+    if still_blocked:
+        return
+    bid = record.get("binding_id")
+    blocked = doc.get("_blocked_review_bindings")
+    if isinstance(blocked, list) and bid in blocked:
+        remaining = [b for b in blocked if b != bid]
+        if remaining:
+            doc["_blocked_review_bindings"] = remaining
+        else:
+            doc.pop("_blocked_review_bindings", None)
 
 
 def review(doc, verdict, snapshot=None, work=None, *, reviewer_id=None, review_of=None,
@@ -629,12 +833,6 @@ def review(doc, verdict, snapshot=None, work=None, *, reviewer_id=None, review_o
             stored_binding = None
     if reactivating:
         reactivate_if_retired(doc, binding, work=work, stored_binding=stored_binding)
-    same_legacy_blocked = (
-        not reactivating
-        and _is_legacy_review(existing)
-        and existing.get("verdict") == "blocked"
-        and review_matches(doc, existing, target_snapshot=dict(binding, gates=doc.get("gates")))
-    )
 
     superseded_bid = None
     superseded_existing_commits = None
@@ -653,11 +851,28 @@ def review(doc, verdict, snapshot=None, work=None, *, reviewer_id=None, review_o
                 raise Error("INVALID_DATA", "当前版本的代码审查记录已损坏，拒绝覆盖，请先修复或更新代码后重审。")
             existing = None
         elif not matches_reset or existing["binding_id"] != expected_bid:
-            if matches_reset and not _same_snapshot_fields(existing, binding):
-                superseded_bid = existing["binding_id"]
-                if existing["commits"] != binding["commits"]:
-                    superseded_existing_commits = existing["commits"]
-            existing = None
+            legacy_same_review = (
+                matches_reset
+                and existing["level"] == doc["level"]
+                and _same_snapshot_fields(existing, binding)
+                and _acceptance_digest_matches(doc, existing["acceptance_digest"], acc_dig)
+            )
+            if legacy_same_review:
+                old_bid = existing["binding_id"]
+                existing = deepcopy(existing)
+                existing["acceptance_digest"] = acc_dig
+                existing["binding_id"] = expected_bid
+                blocked_list = doc.get("_blocked_review_bindings")
+                if isinstance(blocked_list, list) and old_bid in blocked_list:
+                    doc["_blocked_review_bindings"] = list(dict.fromkeys(
+                        expected_bid if b == old_bid else b for b in blocked_list
+                    ))
+            else:
+                if matches_reset and not _same_snapshot_fields(existing, binding):
+                    superseded_bid = existing["binding_id"]
+                    if existing["commits"] != binding["commits"]:
+                        superseded_existing_commits = existing["commits"]
+                existing = None
     else:
         existing = None
 
@@ -682,8 +897,6 @@ def review(doc, verdict, snapshot=None, work=None, *, reviewer_id=None, review_o
             binding_id=expected_bid,
             reviews=[],
         )
-        if same_legacy_blocked:
-            record["legacy_blocked"] = True
     else:
         record = deepcopy(existing)
 
@@ -700,24 +913,81 @@ def review(doc, verdict, snapshot=None, work=None, *, reviewer_id=None, review_o
         if prev_item["verdict"] == "pass" and verdict == "blocked":
             reviews[idx] = dict(reviewer_id=reviewer_id, verdict="blocked")
             doc["code_review"] = record
+            _record_blocked_binding(doc, record["binding_id"])
+            _record_last_reviewed_commits(doc, binding["commits"])
             return
         raise Error("INVALID_STATE",
                     "普通 pass 不能反向覆盖同一审查者的 blocked 结论，请修复后重审或由新的独立审查者使用 --resolve-review 复核。")
 
     entry = dict(reviewer_id=reviewer_id, verdict=verdict)
     if resolve_review is not None:
-        active_resolvers = {item["resolves"] for item in reviews if item["verdict"] == "pass" and item.get("resolves")}
-        if resolve_review == LEGACY_BLOCKED_REF:
-            require(record.get("legacy_blocked") and LEGACY_BLOCKED_REF not in active_resolvers,
-                    "当前版本不存在待复核的旧版阻塞记录。", "INVALID_STATE")
-        else:
-            target_item = next((item for item in reviews if item["reviewer_id"] == resolve_review), None)
-            require(target_item is not None and target_item["verdict"] == "blocked"
-                    and resolve_review not in active_resolvers,
-                    f"当前版本中不存在待复核的阻塞审查者：{resolve_review}。", "INVALID_STATE")
+        active_resolvers = _active_resolvers(reviews, work=work)
+        target_item = next((item for item in reviews if item["reviewer_id"] == resolve_review), None)
+        require(target_item is not None and target_item["verdict"] == "blocked"
+                and resolve_review not in active_resolvers,
+                f"当前版本中不存在待复核的阻塞审查者：{resolve_review}。", "INVALID_STATE")
         entry["resolves"] = resolve_review
     reviews.append(entry)
     doc["code_review"] = record
+    _record_last_reviewed_commits(doc, binding["commits"])
+    if verdict == "blocked":
+        _record_blocked_binding(doc, record["binding_id"])
+    elif resolve_review is not None:
+        _clear_blocked_binding_if_resolved(doc, record, work=work)
+
+
+def waive_review(doc, target_reviewer, snapshot=None, work=None, *, review_of=None, decision=None):
+    """仅 supervised 模式：经 Owner 明确确认后显式豁免同版本误报阻塞（记为 waived，不冒充独立 pass）。"""
+    if target_reviewer is None:
+        return
+    spec = registry.task_type_for(doc, work)
+    require(supports_review(spec), "当前任务类型未启用代码审查门禁。", "INCOMPLETE")
+    if _is_closed_loop(work):
+        raise Error(
+            "INVALID_STATE",
+            "closed-loop 自治模式禁止使用 --waive-review 自行豁免代码审查阻塞。",
+            details={"reason": "CLOSED_LOOP_WAIVE_FORBIDDEN"},
+        )
+    validate_resolve_target(target_reviewer, "--waive-review")
+    validate_review_of(review_of)
+    require(isinstance(decision, str) and bool(decision.strip()),
+            "使用 --waive-review 豁免同版误报阻塞时必须提供 --decision 说明经 Owner 确认的放行理由。")
+
+    binding = review_binding(doc, snapshot)
+    work_name = _work_name(work)
+    acc_dig = review_scope_digest(doc)
+    expected_bid = review_binding_id(work_name, doc, binding, acceptance_digest=acc_dig)
+    if review_of != expected_bid:
+        raise Error(
+            "CONFLICT",
+            "审查目标已变化（代码快照、验收范围或风险等级不一致），请重新获取最新待审目标后再豁免。",
+            expected_binding_id=expected_bid,
+            provided_binding_id=review_of,
+        )
+    existing = doc.get("code_review")
+    if not isinstance(existing, dict) or _is_legacy_review(existing):
+        raise Error("INVALID_STATE", "当前版本不存在可豁免的阻塞审查记录。")
+    valid_struct, matches_reset = _validate_v2_record(existing, work_name, doc)
+    if not valid_struct or not matches_reset or existing.get("binding_id") != expected_bid:
+        raise Error("INVALID_STATE", "当前版本的阻塞审查记录与目标快照不匹配，无法豁免。")
+
+    record = deepcopy(existing)
+    reviews = record["reviews"]
+    active_resolvers = _active_resolvers(reviews, work=work)
+    target_item = next((item for item in reviews if item["reviewer_id"] == target_reviewer), None)
+    require(target_item is not None and target_item["verdict"] == "blocked"
+            and target_reviewer not in active_resolvers,
+            f"当前版本中不存在待豁免的阻塞审查者：{target_reviewer}。", "INVALID_STATE")
+    waiver_id = _waive_reviewer_id(target_reviewer)
+    existing_waiver = next((item for item in reviews if item["reviewer_id"] == waiver_id), None)
+    if existing_waiver is not None:
+        if existing_waiver.get("verdict") == "waived" and existing_waiver.get("resolves") == target_reviewer:
+            return
+        raise Error("CONFLICT", f"豁免标识 {waiver_id} 已被其他审查记录占用，无法写入豁免。")
+    reviews.append(dict(reviewer_id=waiver_id, verdict="waived", resolves=target_reviewer))
+    doc["code_review"] = record
+    _clear_blocked_binding_if_resolved(doc, record, work=work)
+    _record_last_reviewed_commits(doc, binding["commits"])
 
 
 def review_gap(doc, work=None):
@@ -730,6 +1000,8 @@ def plan_required(task, work=None):
         return True
     if not supports_gate(spec):
         return False
+    if work is not None and registry.workflow_for(work).autonomy.mode == "closed-loop":
+        return False
     if task.get("level") != "standard":
         return False
     risks = set(task.get("risk_factors", []))
@@ -738,18 +1010,21 @@ def plan_required(task, work=None):
 
 def _coding_delivery_requirements(task, work=None, *, complete_guards=()):
     gset = set(complete_guards)
+    is_closed_loop = work is not None and registry.workflow_for(work).autonomy.mode == "closed-loop"
     items = ["gate"]
     if not gset or "code_review" in gset:
-        items.append("code_review")
+        req_rounds = required_review_rounds(task, work) if work is not None else (0 if task.get("level") == "light" else 1)
+        if req_rounds > 0 or task.get("code_review") is not None:
+            items.append("code_review")
     if task["level"] == "standard":
         items.append("acceptance")
     if "confirmed_plan" in gset or plan_required(task, work):
         items.append("confirmed_plan")
-    if task["level"] == "standard" or task["cases"] or "checklist_pass" in gset or "metric_pass" in gset:
-        items.extend(["case", "verify", "review_digest"])
-    elif "human_signoff" in gset:
+    if (task["level"] == "standard" and not is_closed_loop) or task["cases"] or "checklist_pass" in gset or "metric_pass" in gset:
+        items.extend(["case", "verify"])
+    if "human_signoff" in gset:
         items.append("review_digest")
-    if len(task["repos"]) > 1 and task["status"] != "done":
+    if len(task["repos"]) > 1 and task["status"] != "done" and not is_closed_loop:
         items.append("cross_repo_case")
     if "production_observation" in task["risk_factors"]:
         if task["status"] != "done":
@@ -765,12 +1040,12 @@ def _coding_delivery_requirements(task, work=None, *, complete_guards=()):
 def _coding_delivery_reasons(task, work=None):
     risks = sorted(task.get("risk_factors", []))
     if task["level"] == "light":
-        return ["单仓低风险交付，默认保留门禁与代码审查，免正式方案。"]
+        return ["单仓低风险交付（L1 轻量通道）：保留门禁与作者自检，默认免正式方案与独立盲审。"]
     if risks == ["cross_repo"]:
-        return ["普通跨仓交付，保留每仓门禁、审查、兼容性验证与签收，仅 cross_repo 不强制方案。"]
+        return ["普通跨仓交付，保留每仓门禁、独立审查与兼容性验证，仅 cross_repo 不强制方案。"]
     if risks:
-        return ["命中高风险因素（" + "、".join(risks) + "），执行标准交付与方案校验。"]
-    return ["人工指定标准交付，按严格规则要求已确认方案与独立签收。"]
+        return ["命中高风险因素（" + "、".join(risks) + "），执行标准交付、方案校验与独立审查。"]
+    return ["人工指定标准交付，按严格规则要求已确认方案与独立审查。"]
 
 
 def _coding_replay_requirements(task, work=None, *, complete_guards=()):

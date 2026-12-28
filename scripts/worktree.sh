@@ -115,11 +115,17 @@ def validate_new_branch(branch: str, repo: dict) -> None:
             sys.exit(1)
 
 
-def run_git(repo_path: Path, git_args: list[str], capture: bool = False) -> subprocess.CompletedProcess:
+def run_git(repo_path: Path, git_args: list[str], capture: bool = False, *, remote: bool = False) -> subprocess.CompletedProcess:
+    env = dict(os.environ)
+    if remote:
+        env["GIT_TERMINAL_PROMPT"] = "0"
+    else:
+        env["GIT_CONFIG_GLOBAL"] = "/dev/null"
     return subprocess.run(
         ["git", "-C", str(repo_path), *git_args],
         capture_output=capture,
         text=True,
+        env=env,
     )
 
 
@@ -163,6 +169,18 @@ def cmd_list(target_alias: str | None, include_all: bool = False) -> None:
         sys.exit(failed_code)
 
 
+def closed_loop_target_branch(repo: dict) -> str | None:
+    wf_file = home_root / "work" / current_work / "config" / "workflow.json"
+    if not wf_file.exists() and not wf_file.is_symlink():
+        return None
+    from workflow import core as wf_core, packs as wf_packs
+    try:
+        _, target = wf_packs.effective_base_ref({**work_meta, "name": current_work}, repo, root=home_root)
+        return target
+    except (wf_core.Error, OSError, ValueError) as exc:
+        sys.exit(f"工作流自治配置无效，已中止创建工作树：{exc}")
+
+
 def cmd_add(
     alias: str,
     branch: str,
@@ -185,20 +203,24 @@ def cmd_add(
     if branch.startswith("-") or run_git(repo_path, ["check-ref-format", "refs/heads/" + branch], True).returncode:
         sys.exit("无效分支名，已中止。")
     default_branch = r["defaultBranch"]
+    target_branch = closed_loop_target_branch(r)
+    base_branch = target_branch or default_branch
     local_ref = f"refs/heads/{branch}"
     remote_ref = f"refs/remotes/origin/{branch}"
     local_exists = run_git(repo_path, ["show-ref", "--verify", "--quiet", local_ref]).returncode == 0
     if not no_fetch:
         # 先区分远端新分支、已删除的缓存引用和查询失败，只更新本次需要的引用。
-        lookup = run_git(repo_path, ["ls-remote", "--exit-code", "--heads", "origin", local_ref], True)
+        lookup = run_git(repo_path, ["ls-remote", "--exit-code", "--heads", "origin", local_ref], True, remote=True)
         if lookup.returncode not in (0, 2):
             sys.exit(f"无法查询 origin/{branch}，未创建工作树。明确使用离线基线时加 --no-fetch。")
         remote_exists = lookup.returncode == 0
         branches = [default_branch]
-        if remote_exists and branch != default_branch:
+        if base_branch not in branches:
+            branches.append(base_branch)
+        if remote_exists and branch not in branches:
             branches.append(branch)
         refspecs = [f"+refs/heads/{name}:refs/remotes/origin/{name}" for name in branches]
-        fetch_res = run_git(repo_path, ["fetch", "--atomic", "origin", *refspecs], capture=True)
+        fetch_res = run_git(repo_path, ["fetch", "--atomic", "origin", *refspecs], capture=True, remote=True)
         if fetch_res.returncode != 0:
             sys.exit(f"无法更新远端分支 {', '.join(branches)}，未创建工作树。明确使用离线基线时加 --no-fetch。")
         if local_exists and remote_exists:
@@ -222,11 +244,11 @@ def cmd_add(
     elif remote_exists:
         cmd = ["worktree", "add", "-b", branch, str(target_dir), remote_ref]
     else:
-        base = base_ref or f"refs/remotes/origin/{default_branch}"
+        base = base_ref or f"refs/remotes/origin/{base_branch}"
         def valid_commit(ref: str) -> bool:
             return run_git(repo_path, ["rev-parse", "--verify", "--quiet", "--end-of-options", ref + "^{commit}"], True).returncode == 0
         if no_fetch and not base_ref and not valid_commit(base):
-            base = f"refs/heads/{default_branch}"
+            base = f"refs/heads/{base_branch}"
         if base.startswith("-") or not valid_commit(base):
             sys.exit(f"找不到有效的基线 {base}，未创建工作树。")
         cmd = ["worktree", "add", "-b", branch, str(target_dir), base]
@@ -271,9 +293,24 @@ def cmd_remove(alias: str, target: str, force: bool, allow_reference: bool) -> N
     if status.returncode or not all(map(global_attributes_warning, status.stderr.splitlines())):
         sys.exit("不能完整检查工作树状态，已保留。")
     finder_files = False
-    caches = {"target/", ".next/", "node_modules/", "__pycache__/", ".pytest_cache/"}
-    generated_files = {"next-env.d.ts", "tsconfig.tsbuildinfo"}
+    caches = {
+        "target/", ".next/", "node_modules/", "__pycache__/", ".pytest_cache/",
+        "dist/", "build/", ".vite/", ".turbo/", ".cache/", "coverage/",
+        ".vitest/", ".mypy_cache/", ".ruff_cache/", "htmlcov/",
+    }
+    nested_caches = {
+        "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+        ".vite", ".turbo", ".cache", "dist", "coverage",
+    }
+    generated_files = {"next-env.d.ts", "tsconfig.tsbuildinfo", ".eslintcache", ".coverage"}
     main_node_modules = repo_path.resolve() / "node_modules"
+    def _no_symlink_in_tree(target_path: Path) -> bool:
+        cur = target_path
+        while cur != tree and cur.is_relative_to(tree):
+            if cur.is_symlink():
+                return False
+            cur = cur.parent
+        return True
     for entry in status.stdout.split("\0"):
         if not entry:
             continue
@@ -285,12 +322,12 @@ def cmd_remove(alias: str, target: str, force: bool, allow_reference: bool) -> N
             finder_files |= entry.startswith("?? ")
             continue
         if entry.startswith("!! "):
-            if path in generated_files and file.is_file() and not file.is_symlink():
+            if (path in generated_files or ("/" not in path and path.endswith(".tsbuildinfo"))) and file.is_file() and not file.is_symlink():
                 continue
             if (path in ("node_modules", "node_modules/")
                     and file.is_symlink() and file.resolve() == main_node_modules):
                 continue
-            if path in caches and file.is_dir() and not file.is_symlink():
+            if (path in caches or Path(path).name in nested_caches) and file.is_dir() and _no_symlink_in_tree(file):
                 continue
         if entry.startswith("!! ") or not force:
             sys.exit(f"工作树包含需保留的文件 {path!r}。请先确认并迁走或处理后重试。")

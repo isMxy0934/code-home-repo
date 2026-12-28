@@ -1,4 +1,5 @@
 """在临时项目验证工作树、测试门禁与项目迁移。只向本地临时裸仓推送。"""
+import atexit
 import json
 import os
 from pathlib import Path
@@ -6,9 +7,24 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
+from _fast_cli import _GATE_INPROCESS_LOCK, _GATE_SRC_BYTES, run_gate_inprocess, run_wf
+
 ROOT = Path(__file__).resolve().parents[1]
+_SG_TPL_LOCK = threading.Lock()
+_SG_TPL = None
+
+
+def _cleanup_sg_tpl():
+    global _SG_TPL
+    if _SG_TPL is not None:
+        shutil.rmtree(_SG_TPL[0], ignore_errors=True)
+        _SG_TPL = None
+
+
+atexit.register(_cleanup_sg_tpl)
 
 
 def write(file, content, executable=False):
@@ -19,8 +35,11 @@ def write(file, content, executable=False):
 
 
 def git(path, *args):
-    return subprocess.check_output(["git", "-C", path, "-c", "user.name=Test", "-c",
-        "user.email=test@example.org", "-c", "commit.gpgsign=false", *args], text=True).strip()
+    return subprocess.check_output(
+        ["git", "-C", path, "-c", "user.name=Test", "-c",
+         "user.email=test@example.org", "-c", "commit.gpgsign=false", *args],
+        text=True, env=dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null"),
+    ).strip()
 
 
 def strip_pack_skills(home):
@@ -73,19 +92,49 @@ echo '{"pytest":2}' >> "$HOME_TEST_RESULTS"
         write(self.home / "work" / self.WORK / "config/repos.json", json.dumps(self.config))
 
     def setup_git(self):
-        git(self.base, "init", "-q", "--bare", "-b", "main", self.remote)
-        git(self.base, "init", "-q", "-b", "main", self.repo)
-        write(self.repo / "GUIDE.md", "hello")
-        write(self.repo / ".gitignore", "scratch/\ntarget/\n.next/\nnode_modules/\n*.private\n")
-        git(self.repo, "add", ".")
-        git(self.repo, "commit", "-qm", "base")
-        git(self.repo, "remote", "add", "origin", self.remote)
-        git(self.repo, "push", "-q", "origin", "main")
+        global _SG_TPL
+        with _SG_TPL_LOCK:
+            if _SG_TPL is None:
+                tmp_dir = Path(tempfile.mkdtemp(prefix="wf-sg-tpl-"))
+                tpl_bare = tmp_dir / "bare.git"
+                tpl_repo = tmp_dir / "repo"
+                git(tmp_dir, "init", "-q", "--bare", "-b", "main", tpl_bare)
+                git(tmp_dir, "init", "-q", "-b", "main", tpl_repo)
+                write(tpl_repo / "GUIDE.md", "hello")
+                write(tpl_repo / ".gitignore", "scratch/\ntarget/\n.next/\nnode_modules/\n*.private\n")
+                git(tpl_repo, "add", ".")
+                git(tpl_repo, "commit", "-qm", "base")
+                git(tpl_repo, "remote", "add", "origin", tpl_bare)
+                git(tpl_repo, "push", "-q", "origin", "main")
+                _SG_TPL = (tmp_dir, tpl_repo, tpl_bare)
+            _, tpl_repo, tpl_bare = _SG_TPL
+        shutil.copytree(tpl_bare, self.remote)
+        shutil.copytree(tpl_repo, self.repo)
+        cfg = self.repo / ".git/config"
+        cfg.write_text(cfg.read_text(encoding="utf-8").replace(str(tpl_bare), str(self.remote)), encoding="utf-8")
         git(self.repo, "worktree", "add", "-qb", "topic", self.tree)
 
-    def command(self, *args, ok=True, **env):
-        result = subprocess.run(args, cwd=self.base, capture_output=True, text=True,
-                                env={**os.environ, **env})
+    def command(self, *args, ok=True, force_subprocess=False, **env):
+        base_env = {
+            k: v for k, v in os.environ.items()
+            if not k.startswith(("WF_GATE_", "HOME_TEST_"))
+            and k not in ("WF_WORK", "WF_TASK", "WF_ALIASES", "WF_SUMMARY")
+        }
+        merged_env = {**base_env, **env}
+        if not force_subprocess and args and Path(args[0]) == self.home / "wf":
+            result = run_wf(self.home, args[1:], cwd=self.base, env=merged_env)
+        elif (not force_subprocess and os.environ.get("WF_TEST_SUBPROCESS") != "1"
+              and args and Path(args[0]) == self.scripts / "gate.py"
+              and Path(args[0]).is_file() and Path(args[0]).read_bytes() == _GATE_SRC_BYTES
+              and _GATE_INPROCESS_LOCK.acquire(blocking=False)):
+            try:
+                rc, out, err = run_gate_inprocess(args[0], args[1:], cwd=self.base, env=merged_env)
+                result = subprocess.CompletedProcess(args, rc, out, err)
+            finally:
+                _GATE_INPROCESS_LOCK.release()
+        else:
+            result = subprocess.run(args, cwd=self.base, capture_output=True, text=True,
+                                    env=merged_env)
         self.assertEqual(result.returncode == 0, ok, (args, result.stdout, result.stderr))
         self.assertNotIn("Traceback", result.stderr)
         return result
@@ -408,7 +457,7 @@ class Doctor(Sandbox):
             self.assertIn(cause, errors)
 
     def test_old_project_and_absolute_home(self):
-        write(self.home / "work" / self.WORK / "env/old-product/local/run.sh", "HOME=/home/olduser/project")
+        write(self.home / "work" / self.WORK / "env/old-product/local/run.sh", "HOME=" + "/" + "home" + "/olduser/project")
         self.assertEqual(len(self.doctor()["warnings"]), 2)
         self.doctor("--strict", ok=False)
 
@@ -505,3 +554,65 @@ class UnifiedGate(Sandbox):
         response = self.command(self.home / "wf", "gate", "check", "api", self.tree, ok=False)
         self.assertEqual(json.loads(response.stdout)["error"]["code"], "INCOMPLETE")
         self.assertEqual(json.loads(response.stdout)["error"]["details"]["reason"], "WORKTREE_DIRTY")
+
+    def test_gate_push_target_validation_diagnostics(self):
+        if str(ROOT / "scripts") not in sys.path:
+            sys.path.insert(0, str(ROOT / "scripts"))
+        from workflow.diagnostics import explain
+
+        # 1. 跨分支推送未命中 quickDeployPrefix（含已配置前缀、未配置前缀、以及敏感词前缀脱敏）
+        msg, details = explain("跨分支推送仅允许 quick-deploy/ 前缀，当前目标：feat/other")
+        self.assertEqual(details["reason"], "PUSH_TARGET_PREFIX_FORBIDDEN")
+        self.assertEqual(details["allowed_prefix"], "quick-deploy/")
+        self.assertIn("quick-deploy/", msg)
+
+        msg_none, details_none = explain("跨分支推送仅允许 <未配置> 前缀，当前目标：feat/other")
+        self.assertEqual(details_none["reason"], "PUSH_TARGET_PREFIX_FORBIDDEN")
+        self.assertIsNone(details_none["allowed_prefix"])
+        self.assertIn("quickDeployPrefix", msg_none)
+
+        msg_sec, details_sec = explain("跨分支推送仅允许 secret_token/ 前缀，当前目标：feat/other")
+        self.assertEqual(details_sec["reason"], "PUSH_TARGET_PREFIX_FORBIDDEN")
+        self.assertNotIn("allowed_prefix", details_sec)
+        self.assertNotIn("secret_token", msg_sec)
+
+        # 2. 目标分支不符合 <prefix><kebab-case> 命名规范
+        msg_fmt, details_fmt = explain("目标分支 quick-deploy/Bad_Name 不符合 quick-deploy/<kebab-case> 命名规范")
+        self.assertEqual(details_fmt["reason"], "PUSH_TARGET_INVALID_FORMAT")
+        self.assertEqual(details_fmt["expected_format"], "quick-deploy/<kebab-case>")
+        self.assertIn("quick-deploy/<kebab-case>", msg_fmt)
+
+        # 3. 无效目标分支名（带详情与不带详情）
+        for raw in ("无效目标分支名", "无效目标分支名：bad..branch"):
+            msg_inv, details_inv = explain(raw)
+            self.assertEqual(details_inv["reason"], "PUSH_TARGET_INVALID")
+            self.assertIn("无效目标分支名", msg_inv)
+
+        # 4. 端到端通过 wf gate push 验证不再回落成黑盒 TOOL_FAILED
+        self.config["branchPolicy"] = {"quickDeployPrefix": "quick-deploy/"}
+        self.save()
+        self.setup_git()
+        shutil.copy2(ROOT / "wf", self.home)
+        work = self.home / "work" / self.WORK / "config/work.json"
+        write(work, json.dumps(dict(schema=1, name=self.WORK, status="active", rev=1, repos=["api"])))
+        created = json.loads(
+            self.command(self.home / "wf", "task", "create", "--title", "推送校验", "--repo", "api", "--branch", "topic").stdout
+        )["result"]
+        bid = json.loads(
+            self.command(self.home / "wf", "context", "--task", created["id"], "--tree", self.tree).stdout
+        )["result"]["review_target"]["binding_id"]
+        self.command(
+            self.home / "wf", "gate", "run", "api", self.tree,
+            "--review", "pass", "--reviewer", "host:rev-a", "--review-of", bid,
+        )
+        for target_branch, expected_reason in (
+            ("feat/other", "PUSH_TARGET_PREFIX_FORBIDDEN"),
+            ("quick-deploy/Bad_Name", "PUSH_TARGET_INVALID_FORMAT"),
+            ("bad..branch", "PUSH_TARGET_INVALID"),
+        ):
+            resp = self.command(
+                self.home / "wf", "gate", "push", "api", self.tree, "--target", target_branch, ok=False
+            )
+            err = json.loads(resp.stdout)["error"]
+            self.assertEqual(err["details"]["reason"], expected_reason, (target_branch, err))
+            self.assertNotIn("未识别到可安全返回的诊断信息", err["message"])

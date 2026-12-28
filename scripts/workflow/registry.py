@@ -13,16 +13,18 @@ _GUARD_SCOPES = {}
 _GUARD_CONFIG_VALIDATORS = {}
 _PREPARES = {}
 _WORKFLOWS = {}
-_WORKFLOW_VALIDATORS = []
-_POLICY_PROVIDERS = []
-_VIEW_HOOKS = []
-_EXTEND_REPOS_HOOKS = []
-_ADVANCE_HOOKS = []
-_COMPLETE_HOOKS = []
-_CHECK_HOOKS = []
-_DOCTOR_HOOKS = []
-_ISSUE_RESOLVER_HOOKS = []
-_CLI_EXTENSIONS = []
+_HOOKS = {
+    "workflow_validator": [],
+    "policy_provider": [],
+    "view": [],
+    "extend_repos": [],
+    "advance": [],
+    "complete": [],
+    "check": [],
+    "doctor": [],
+    "issue_resolver": [],
+    "cli": [],
+}
 _EXT_LOADED = False
 
 
@@ -45,7 +47,7 @@ def valid_identifier(value, label="标识符"):
 class StageSpec:
     name: str
     label: str = ""
-    next: tuple = ()
+    next: tuple = None
     human_gate: bool = False
     allow_complete: bool = False
     enter_guards: tuple = ()
@@ -74,9 +76,6 @@ class TaskTypeSpec:
     def has_prepare(self, name):
         return name in self.create_prepare
 
-    def transition_map(self):
-        return {name: spec.next for name, spec in self.stages.items()}
-
     def resolve_stage_name(self, stage):
         return self.stage_aliases.get(stage, stage)
 
@@ -94,9 +93,28 @@ class TaskTypeSpec:
         if target_spec.name == cur_name:
             return target_spec
         cur_spec = self.stages.get(cur_name)
-        if cur_spec is not None and cur_spec.next:
+        if cur_spec is not None and cur_spec.next is not None:
             require(target_spec.name in cur_spec.next, "不允许这一阶段转换。", "INVALID_STATE")
         return target_spec
+
+
+@dataclass(frozen=True)
+class AutonomySpec:
+    mode: str = "supervised"
+    target_branch: str = None
+    protected_paths: tuple = ()
+
+    def to_payload(self):
+        if self.mode == "supervised":
+            out = {"mode": "supervised"}
+            if self.protected_paths:
+                out["protected_paths"] = list(self.protected_paths)
+            return out
+        return {
+            "mode": self.mode,
+            "target_branch": self.target_branch,
+            "protected_paths": list(self.protected_paths),
+        }
 
 
 @dataclass(frozen=True)
@@ -106,17 +124,12 @@ class WorkflowSpec:
     entities: tuple
     task_types: dict
     immutable_guards: dict = field(default_factory=dict)
+    autonomy: AutonomySpec = field(default_factory=AutonomySpec)
+    description: str = ""
 
     def task_type(self, name):
         require(isinstance(name, str) and name in self.task_types, f"不支持的任务类型：{name}。")
         return self.task_types[name]
-
-    def stage_skills(self, task_type, stage):
-        spec = self.task_types.get(task_type)
-        if not spec:
-            return ()
-        sspec = spec.resolve_stage(stage)
-        return sspec.skills if sspec else ()
 
 
 def register_guard(name, fn, scopes=("create", "enter", "complete"), config_validator=None):
@@ -166,21 +179,44 @@ def run_prepares(names, ctx):
         get_prepare(name)(ctx)
 
 
+def register_extension(*, workflow_validator=None, policy_provider=None, view=None,
+                       extend_repos=None, advance=None, complete=None, check=None,
+                       doctor=None, issue_resolver=None, cli=None):
+    """统一注册一个受信任内置扩展的生命周期钩子与 CLI 挂载点。"""
+    mapping = {
+        "workflow_validator": workflow_validator,
+        "policy_provider": policy_provider,
+        "view": view,
+        "extend_repos": extend_repos,
+        "advance": advance,
+        "complete": complete,
+        "check": check,
+        "doctor": doctor,
+        "issue_resolver": issue_resolver,
+        "cli": cli,
+    }
+    for key, val in mapping.items():
+        if val is not None:
+            if key in ("workflow_validator", "policy_provider"):
+                require(callable(val), f"{key} 必须可调用。", "INVALID_DATA")
+            _HOOKS[key].append(val)
+
+
 def register_workflow_validator(fn):
     require(callable(fn), "工作流校验器必须可调用。", "INVALID_DATA")
-    _WORKFLOW_VALIDATORS.append(fn)
+    _HOOKS["workflow_validator"].append(fn)
     return fn
 
 
 def register_policy_provider(fn):
     require(callable(fn), "策略提供器必须可调用。", "INVALID_DATA")
-    _POLICY_PROVIDERS.append(fn)
+    _HOOKS["policy_provider"].append(fn)
     return fn
 
 
 def resolve_policy(name, complete_guards, create_prepare):
     ensure_extensions()
-    for provider in _POLICY_PROVIDERS:
+    for provider in _HOOKS["policy_provider"]:
         res = provider(name, complete_guards, create_prepare)
         if res is not None:
             return res
@@ -188,80 +224,80 @@ def resolve_policy(name, complete_guards, create_prepare):
 
 
 def register_view_hook(fn):
-    _VIEW_HOOKS.append(fn)
+    _HOOKS["view"].append(fn)
     return fn
 
 
 def apply_view(doc, work=None):
     ensure_extensions()
-    for hook in _VIEW_HOOKS:
+    for hook in _HOOKS["view"]:
         doc = hook(doc, work)
     return doc
 
 
 def register_extend_repos_hook(fn):
-    _EXTEND_REPOS_HOOKS.append(fn)
+    _HOOKS["extend_repos"].append(fn)
     return fn
 
 
 def run_extend_repos_hooks(store, doc, added, spec):
     ensure_extensions()
-    for hook in _EXTEND_REPOS_HOOKS:
+    for hook in _HOOKS["extend_repos"]:
         hook(store, doc, added, spec)
 
 
 def register_advance_hook(fn):
-    _ADVANCE_HOOKS.append(fn)
+    _HOOKS["advance"].append(fn)
     return fn
 
 
 def run_advance_hooks(phase, ctx):
     ensure_extensions()
-    for hook in _ADVANCE_HOOKS:
+    for hook in _HOOKS["advance"]:
         hook(phase, ctx)
 
 
 def register_complete_hook(fn):
-    _COMPLETE_HOOKS.append(fn)
+    _HOOKS["complete"].append(fn)
     return fn
 
 
 def run_complete_hooks(store, doc, args, spec):
     ensure_extensions()
-    for hook in _COMPLETE_HOOKS:
+    for hook in _HOOKS["complete"]:
         hook(store, doc, args, spec)
 
 
 def register_check_hook(fn):
-    _CHECK_HOOKS.append(fn)
+    _HOOKS["check"].append(fn)
     return fn
 
 
 def run_check_hooks(phase, ctx):
     ensure_extensions()
-    for hook in _CHECK_HOOKS:
+    for hook in _HOOKS["check"]:
         hook(phase, ctx)
 
 
 def register_doctor_hook(fn):
-    _DOCTOR_HOOKS.append(fn)
+    _HOOKS["doctor"].append(fn)
     return fn
 
 
 def run_doctor_hooks(work):
     ensure_extensions()
-    for hook in _DOCTOR_HOOKS:
+    for hook in _HOOKS["doctor"]:
         hook(work)
 
 
 def register_issue_resolver_hook(fn):
-    _ISSUE_RESOLVER_HOOKS.append(fn)
+    _HOOKS["issue_resolver"].append(fn)
     return fn
 
 
 def is_resolving_task(wf, tspec):
     ensure_extensions()
-    for hook in _ISSUE_RESOLVER_HOOKS:
+    for hook in _HOOKS["issue_resolver"]:
         verdict = hook(wf, tspec)
         if verdict is not None:
             return verdict
@@ -269,13 +305,13 @@ def is_resolving_task(wf, tspec):
 
 
 def register_cli_extension(ext_cfg):
-    _CLI_EXTENSIONS.append(ext_cfg)
+    _HOOKS["cli"].append(ext_cfg)
     return ext_cfg
 
 
 def cli_extensions():
     ensure_extensions()
-    return tuple(_CLI_EXTENSIONS)
+    return tuple(_HOOKS["cli"])
 
 
 def task_requirements(task, work=None):
@@ -318,7 +354,7 @@ def validate_workflow_spec(spec, *, base=None):
         for sname, sspec in tspec.stages.items():
             valid_identifier(sname, "阶段名")
             require(sspec.name == sname, "StageSpec 名称与注册键不一致。", "INVALID_DATA")
-            for target in sspec.next:
+            for target in (sspec.next or ()):
                 require(target in tspec.stages, f"阶段 {sname} 的流转目标 {target} 未定义。", "INVALID_DATA")
             for g in sspec.enter_guards:
                 get_guard(g, scope="enter")
@@ -363,7 +399,17 @@ def validate_workflow_spec(spec, *, base=None):
                 merged_cfg = gcfg_root.get(gname)
                 base_cfg = base_tspec.guard_config.get(gname) if base_tspec is not None else None
                 validator(merged_cfg, base_cfg, path=gpath)
-    for validator in _WORKFLOW_VALIDATORS:
+    require(isinstance(spec.autonomy, AutonomySpec) and spec.autonomy.mode in ("supervised", "closed-loop"),
+            "Workflow autonomy 配置无效。", "INVALID_DATA")
+    if spec.autonomy.mode == "closed-loop":
+        require(isinstance(spec.autonomy.target_branch, str) and bool(spec.autonomy.target_branch),
+                "autonomy.mode 为 closed-loop 时必须配置有效的 target_branch。", "INVALID_DATA")
+        has_human_signoff = any("human_signoff" in guards for guards in spec.immutable_guards.values()) or any(
+            tspec.has_guard("human_signoff") for tspec in spec.task_types.values()
+        )
+        require(not has_human_signoff,
+                "包含 human_signoff 门禁的 Pack/Work 禁止启用 autonomy.mode=closed-loop。", "INVALID_DATA")
+    for validator in _HOOKS["workflow_validator"]:
         validator(spec)
     return spec
 
@@ -446,7 +492,8 @@ def _guard_confirmed_plan(ctx):
         except Exception:
             continue
         if linked.get("kind") == "plan" and linked.get("status") == "confirmed":
-            if not linked.get("repos") or set(linked["repos"]).issubset(doc.get("repos", [])):
+            from .records import plan_repos_compatible
+            if plan_repos_compatible(linked.get("repos"), doc.get("repos")):
                 return
     require(False, "进入当前阶段或结案前须先关联并确认方案/大纲（Plan）。", "INCOMPLETE")
 

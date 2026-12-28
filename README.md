@@ -40,7 +40,29 @@ Home Repo 独立于具体 AI 工具，通过极简微内核（`./wf`）+ 可插�
 | Pack | 适用场景 | 核心能力与门禁 | 入口说明 |
 | --- | --- | --- | --- |
 | **`coding`**（默认） | 单仓 / 多仓软件研发 | 独立 Worktree、`active`/`observing` 事实状态、风险分级（`light`/`standard`）、可配置多轮独立盲审（`--view review`）、`gate run/push`、事后 `task deliver` 与 `dev`/`sat`/`prod` 远端验证 | [packs/coding/README.md](packs/coding/README.md) · [rules.md](packs/coding/rules.md) |
-| **`media`** | 自媒体文章、视频脚本与长内容创作 | 无代码仓目录资源（`dir`）、`content`（大纲确认 → 制作 → SHA-256 产物锁定 → 质检清单 → 受管人工签收）与 `quick` 轻量流转、结案与对外发布授权分离 | [packs/media/README.md](packs/media/README.md) · [rules.md](packs/media/rules.md) |
+| **`media`** | 纯图文内容创作（公众号图文、小红书/抖音图文及通用图文，不含视频制作） | 无代码仓目录资源（`dir`）、`content`（1→N 批量选题 → 大纲/正文共创定稿与内部双路盲审 → 文定后再出图打包 `ready/` SHA-256 锁定 → 质检清单 → 受管人工签收）与 `quick` 轻量流转、支持 Work 级 `style-*` 风格萃取与按需加载、结案与对外发布授权分离 | 私有扩展包（公开仓默认仅随附 `coding`，按 `packs/coding` 结构可自定义扩展） |
+
+### 推荐第三方开源 Skills（按 Pack 隔离安装，不入库）
+
+每个 Pack 的可选外部开源 Skill 统一声明在 `packs/<pack>/vendor-skills.json`，本机安装到根目录 `.local/vendor-skills/<id>/`（`.gitignore` 已忽略、不污染全局技能目录与其他 Pack）：
+
+| Pack | Skill ID | 上游 GitHub 仓库 | 用途 |
+| --- | --- | --- | --- |
+| `coding` | `mattpocock-skills` | [mattpocock/skills](https://github.com/mattpocock/skills) | 精选 4 项工程技法：`grilling`、`codebase-design`、`diagnosing-bugs`、`writing-for-agents`（`subpaths` 精准检出） |
+| `coding` | `cursor-pstack` | [cursor/plugins · pstack](https://github.com/cursor/plugins/tree/main/pstack) | 精选 4 项工程技法：`tdd`、`blast-radius`、`correct`、`in-your-own-words`（`subpaths` 精准检出） |
+| `coding` | `jstack-ui-diff` | [stablyai/jstack · ui-diff](https://github.com/stablyai/jstack/tree/main/skills/ui-diff) | 前端 UI 改前/改后交互式截图对比审查（`ui-diff` + 本地对比器，`subpaths` 精准检出） |
+| `media` | `humanizer-zh` | [op7418/humanizer-zh](https://github.com/op7418/humanizer-zh) | 中文去 AI 腔与自然行文打磨 |
+| `media` | `baoyu-skills` | [JimLiu/baoyu-skills](https://github.com/JimLiu/baoyu-skills) | 精选 10 项视觉与素材采集能力：封面、插图、信息图、架构图、Markdown 转 HTML、生图、压图，以及 URL/YouTube/播客逐字稿采集（`subpaths` 精准检出） |
+
+```sh
+# 预览并按 Pack 安装（只写入 .local/vendor-skills/，已存在默认跳过；加 --update 显式更新）
+python3 scripts/sync_vendor_skills.py --pack coding --dry-run
+python3 scripts/sync_vendor_skills.py --pack coding
+python3 scripts/sync_vendor_skills.py --pack media
+
+# 检查当前 Work 所属 Pack 的第三方 Skill 本机就绪状态（只读，绝不自动下载）
+./wf doctor --local
+```
 
 ---
 
@@ -91,7 +113,8 @@ cd code-home-repo
 | **落盘或盘点方案 / 大纲** | 「保存方案」/「盘点一下陈旧 plan」 | `wf-plan` |
 | **研发开工与门禁** | 「建个分支开始做这个需求」/「跑门禁」 | `wf-develop` + `wf-test` + `./wf gate run` |
 | **多轮独立代码盲审** | 「做一轮独立盲审」 | `./wf context --view review` + `wf-code-review` |
-| **内容制作与质检签收** | 「按大纲成稿并锁定快照」/「我已审阅通过，签收」 | `media-produce` + `media-check` + `./wf task signoff` |
+| **批量选题与风格萃取** | 「围绕 XX 话题给 5 个切入角度」/「把这几篇样本抽成一个风格 skill」 | `media-ideate` / `media-style-extract` |
+| **内容定稿、配图与签收** | 「按大纲出正文并给配图方案」/「正文定了出图打包」/「批准签收」 | `media-draft` + `media-produce` + `media-check` + `./wf task signoff` |
 | **查数 / 排障 / 日志巡检** | 「查下为什么超时」/「跑一次日志巡检」 | `wf-investigate` / `wf-inspect` |
 | **跨会话 / 跨工具交接** | 「看看还有哪些任务没完成」/「接着昨天继续做」 | `./wf dashboard` / `./wf context --task <ID>` |
 | **事后补录上线结果** | 「PR #1521 已合入且 prod 验收通过，补录一下」 | `./wf task deliver` / `./wf verify record --env prod` |
@@ -116,7 +139,7 @@ flowchart TB
 
 | 层次 | 位置 | 负责什么 |
 | --- | --- | --- |
-| **微内核规则** | [AGENTS.md](AGENTS.md)、[.agents/rules/core-workflow.md](.agents/rules/core-workflow.md) | 跨领域通用铁律与权限红线（合计 < 50 行，零领域噪音） |
+| **微内核规则** | [AGENTS.md](AGENTS.md) | 跨领域通用铁律与安全权限红线（< 50 行，零领域噪音） |
 | **领域 Pack** | `packs/<pack>/{workflow.json,rules.md,skills/}` | 领域规则、任务状态机、不可降级门禁与专属技能（按 Work 动态下发） |
 | **Work 自治层** | `work/<Work>/config/{work.json,resources.json,rules.md}` | 本机资源路径、权限模式、项目专属红线与工具路由（`work/*` 永不进公开仓） |
 | **CLI 与主存储** | `wf`、`scripts/workflow/`、`work/<Work>/{tasks,plans,...}/` | Markdown 主存储 + 自动只读降级 SQLite FTS5 索引 + 确定性门禁与自描述 `--help` |

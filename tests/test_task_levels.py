@@ -32,9 +32,10 @@ class TaskLevels(CLI):
         self.assertNotIn(str(tree), json.dumps(summary, ensure_ascii=False))
         current = self.call("task", "context", uid)
         self.assertEqual(current["task"]["candidate"], self.git(tree, "rev-parse", "HEAD"))
-        self.assertEqual(current["check"]["gaps"], ["missing_code_review"])
-        self.call("gate", "push", "backend", tree, "--dry-run", "--task", uid, code=4)
-        args = ("task", "complete", uid, "--rev", 2, *self.review_flags(uid), "--key", "done")
+        self.assertEqual(current["check"]["gaps"], [])
+        self.assertTrue(current["check"]["ready"])
+        self.call("gate", "push", "backend", tree, "--dry-run", "--task", uid)
+        args = ("task", "complete", uid, "--rev", 2, "--key", "done")
         self.assertEqual(self.call(*args)["status"], "done")
         self.assertTrue(self.call(*args)["replayed"])
         done_ctx = self.call("context", "--task", uid)
@@ -79,6 +80,7 @@ class TaskLevels(CLI):
         self.assertCountEqual(check["gaps"], ["missing_acceptance", "missing_confirmed_plan", "missing_cases"])
 
     def test_standard_needs_confirmed_plan_pinned_evidence_and_review(self):
+        self.enable_human_signoff()
         tree = self.gate_fixture()
         plan = self.call("plan", "create", "--repo", "backend", "--title", "方案", data={"body": "业务验收"})["id"]
         ref = self.case()
@@ -126,6 +128,7 @@ class TaskLevels(CLI):
         self.assertNotIn("confirmed_plan", check["requirements"])
 
     def test_v3_review_before_gate_same_sha_rerun_and_invalidation(self):
+        self.enable_human_signoff()
         api = self.gate_fixture()
         ui = self.gate_fixture("admin", "ui")
         cid = self.call("case", "create", "--repo", "backend", "--repo", "admin", "--title", "跨仓协议兼容",
@@ -201,8 +204,11 @@ class TaskLevels(CLI):
         promoted = self.call("task", "advance", task["id"], "--rev", 2, "--risk", "auth")
         self.assertEqual(promoted["level"], "standard")
         prod = self.create("--env", "prod", "--level", "light", title="上线后观察")
-        self.assertEqual(prod["risk_factors"], ["production_observation"])
-        self.assertEqual(prod["level"], "standard")
+        self.assertEqual(prod["risk_factors"], [])
+        self.assertEqual(prod["level"], "light")
+        obs_prod = self.call("task", "advance", prod["id"], "--rev", 1, "--stage", "observing")
+        self.assertEqual(obs_prod["risk_factors"], ["production_observation"])
+        self.assertEqual(obs_prod["level"], "standard")
         review = self.task("--repo", "admin", kind="review", title="跨仓审查")
         info = self.call("task", "check", review["id"], code=4)
         self.assertEqual(info["gaps"], ["missing_conclusion"])
@@ -271,6 +277,7 @@ class TaskLevels(CLI):
         self.assertTrue(self.call("task", "check", uid)["ready"])
 
     def test_v3_production_observation_decoupled_from_worktree_and_obs_matrix(self):
+        self.enable_human_signoff()
         import shutil
         tree = self.gate_fixture()
         plan = self.call("plan", "create", "--repo", "backend", "--title", "生产超时观察方案",
@@ -434,6 +441,7 @@ class TaskLevels(CLI):
         if not rounds:
             wf_file.unlink(missing_ok=True)
             return
+        rounds.setdefault("light", 1)
         wf_file.write_text(json.dumps({
             "schema": 1,
             "task_types": {"delivery": {"guard_config": {"code_review": {"rounds": rounds}}}},
@@ -661,7 +669,10 @@ class TaskLevels(CLI):
         self.assertEqual(chk_b["code_review"]["binding_id"], bid_b)
         self.call("task", "complete", uid, "--rev", cur_rev + 1, code=4)
 
+    def test_p1_02_acceptance_rebind_and_legacy_digest_compat(self):
         # P1-02: 修改验收条件或新增固定用例 -> binding_id 变化，旧审查失效；普通 --decision 不影响
+        self._set_work_rounds(standard=1)
+        tree = self.gate_fixture()
         uid2 = self.create("--branch", "demo", "--acceptance", "原验收要求", title="P1-02 验收范围绑定")["id"]
         self.call("gate", "run", "backend", tree, "--task", uid2)
         bid_acc1 = self.review_binding_id(uid2)
@@ -679,17 +690,107 @@ class TaskLevels(CLI):
         chk_acc = self.call("task", "check", uid2, code=4)
         self.assertIn("missing_code_review", chk_acc["gaps"])
         self.call("task", "complete", uid2, "--rev", 5, code=4)
-        # 按新验收条件重新审查通过后，新增固定用例也会使旧审查失效
+        # 按新验收条件重新审查通过后，新增固定用例不再令已通过的代码审查失效（仅独立触发用例证据缺口）
         self.call("task", "advance", uid2, "--rev", 5, "--review", "pass",
                   "--reviewer", "host:acc-b", "--review-of", bid_acc2)
         self.assertTrue(self.call("task", "check", uid2)["ready"])
         ref = self.case()
         self.call("task", "link", uid2, "--rev", 6, "--link", ref)
-        self.assertNotEqual(self.review_binding_id(uid2), bid_acc2)
+        self.assertEqual(self.review_binding_id(uid2), bid_acc2)
+        chk_after_case = self.call("task", "check", uid2, code=4)
+        self.assertNotIn("missing_code_review", chk_after_case["gaps"])
+        self.assertIn(ref + ":missing_evidence", chk_after_case["gaps"])
+        self.assertTrue(chk_after_case["code_review"]["ready"])
+
+        # 向后兼容 1：历史已落盘且 acceptance_digest 含 cases（非空）的活跃任务，升级后代码审查仍有效且 context 无误报 --tree 告警；改 acceptance 则失效
+        from workflow import core as wf_core, store as wf_store
+        from workflow.ext.coding import levels as coding_levels
+        t2_path = self.home / "tasks" / (uid2 + ".md")
+        t2_doc = wf_store.parse(t2_path.read_text(encoding="utf-8"), "task", uid2)
+        legacy_acc = wf_core.digest([t2_doc["acceptance"].strip(), sorted(t2_doc["cases"])])
+        legacy_bid = coding_levels.review_binding_id(
+            "demo", t2_doc, t2_doc["code_review"], level=t2_doc["level"], acceptance_digest=legacy_acc,
+        )
+        t2_doc["code_review"]["acceptance_digest"] = legacy_acc
+        t2_doc["code_review"]["binding_id"] = legacy_bid
+        t2_path.write_text(wf_store.render(t2_doc), encoding="utf-8")
+        self.call("index", "rebuild")
+        ctx_legacy_active = self.call("context", "--task", uid2)
+        self.assertNotIn("missing_code_review", ctx_legacy_active["check"]["gaps"])
+        self.assertTrue(ctx_legacy_active["check"]["code_review"]["ready"])
+        self.assertFalse(any("--tree" in w for w in ctx_legacy_active["check"].get("evidence_warnings", [])))
+        ctx_legacy_tree = self.call("context", "--task", uid2, "--tree", tree)
+        self.assertFalse(any("--tree" in w for w in ctx_legacy_tree["check"].get("evidence_warnings", [])))
+        self.call("task", "advance", uid2, "--rev", 7, "--acceptance", "再次修改验收标准")
         self.assertIn("missing_code_review", self.call("task", "check", uid2, code=4)["gaps"])
 
-        # P2-1: 已完成的旧版单结论交付任务，只读检查应按历史标准通过而非误报 missing_code_review
+        # 向后兼容 2：历史已落盘且 cases 为空列表（digest([acc, []])）的活跃与已完成 V2 任务，升级后代码审查同样有效
+        uid_empty_legacy = self.create("--branch", "demo", "--acceptance", "空用例历史任务", title="空用例历史 V2 兼容")["id"]
+        self.call("gate", "run", "backend", tree, "--task", uid_empty_legacy)
+        bid_el = self.review_binding_id(uid_empty_legacy)
+        self.call("task", "advance", uid_empty_legacy, "--rev", 2, "--review", "pass",
+                  "--reviewer", "host:el-1", "--review-of", bid_el)
+        tel_path = self.home / "tasks" / (uid_empty_legacy + ".md")
+        tel_doc = wf_store.parse(tel_path.read_text(encoding="utf-8"), "task", uid_empty_legacy)
+        empty_legacy_acc = wf_core.digest([tel_doc["acceptance"].strip(), []])
+        empty_legacy_bid = coding_levels.review_binding_id(
+            "demo", tel_doc, tel_doc["code_review"], level=tel_doc["level"], acceptance_digest=empty_legacy_acc,
+        )
+        tel_doc["code_review"]["acceptance_digest"] = empty_legacy_acc
+        tel_doc["code_review"]["binding_id"] = empty_legacy_bid
+        tel_path.write_text(wf_store.render(tel_doc), encoding="utf-8")
+        self.call("index", "rebuild")
+        self.assertTrue(self.call("task", "check", uid_empty_legacy)["ready"])
+        self.call("task", "complete", uid_empty_legacy, "--rev", 3)
+        self.assertTrue(self.call("task", "check", uid_empty_legacy)["ready"])
+
+        # 向后兼容 3：升级前处于 blocked 或 1/2 pass 的活跃任务，用新 binding_id 写入时必须原地承接记录（不可绕过 blocked、可 --resolve-review、不丢 1/2 轮次）
+        self._set_work_rounds(standard=2)
+        uid_leg_blk = self.create("--branch", "demo", "--level", "standard",
+                                  "--acceptance", "升级前阻塞承接", title="旧摘要阻塞与多轮续审承接")["id"]
+        self.call("gate", "run", "backend", tree, "--task", uid_leg_blk)
+        bid_lb = self.review_binding_id(uid_leg_blk)
+        self.call("task", "advance", uid_leg_blk, "--rev", 2, "--review", "pass",
+                  "--reviewer", "host:lb-p1", "--review-of", bid_lb)
+        self.call("task", "advance", uid_leg_blk, "--rev", 3, "--review", "blocked",
+                  "--reviewer", "host:lb-blk", "--review-of", bid_lb)
+        tlb_path = self.home / "tasks" / (uid_leg_blk + ".md")
+        tlb_doc = wf_store.parse(tlb_path.read_text(encoding="utf-8"), "task", uid_leg_blk)
+        lb_old_acc = wf_core.digest([tlb_doc["acceptance"].strip(), []])
+        lb_old_bid = coding_levels.review_binding_id(
+            "demo", tlb_doc, tlb_doc["code_review"], level=tlb_doc["level"], acceptance_digest=lb_old_acc,
+        )
+        tlb_doc["code_review"]["acceptance_digest"] = lb_old_acc
+        tlb_doc["code_review"]["binding_id"] = lb_old_bid
+        tlb_doc["_blocked_review_bindings"] = [lb_old_bid]
+        tlb_path.write_text(wf_store.render(tlb_doc), encoding="utf-8")
+        self.call("index", "rebuild")
+        new_bid_lb = self.review_binding_id(uid_leg_blk)
+        self.assertNotEqual(new_bid_lb, lb_old_bid)
+        # 同一阻塞者普通 pass 被拒，绝不可清空旧 blocked
+        self.call("task", "advance", uid_leg_blk, "--rev", 4, "--review", "pass",
+                  "--reviewer", "host:lb-blk", "--review-of", new_bid_lb, code=2, error="INVALID_STATE")
+        # 另一审查者普通 pass 仍保留旧 blocked 与第 1 轮 pass，不能绕过阻塞
+        self.call("task", "advance", uid_leg_blk, "--rev", 4, "--review", "pass",
+                  "--reviewer", "host:lb-p2", "--review-of", new_bid_lb)
+        chk_still = self.call("task", "check", uid_leg_blk, code=4)
+        self.assertIn("blocked_code_review", chk_still["gaps"])
+        self.assertEqual(chk_still["code_review"]["passed"], 2)
+        self.assertEqual(chk_still["code_review"]["blocked"], 1)
+        # 新独立审查者用 --resolve-review 正常解除旧阻塞并达成 ready
+        self.call("task", "advance", uid_leg_blk, "--rev", 5, "--review", "pass",
+                  "--reviewer", "host:lb-res", "--review-of", new_bid_lb,
+                  "--resolve-review", "host:lb-blk", "--decision", "核实误报解除")
+        chk_res = self.call("task", "check", uid_leg_blk, code=4)
+        self.assertTrue(chk_res["code_review"]["ready"])
+        self.assertEqual(chk_res["code_review"]["blocked"], 0)
+        self.assertEqual(self.call("context", "--task", uid_leg_blk)["review_target"]["rework_rounds"], 0)
+
+    def test_p1_03_historical_done_and_post_fix_gate_and_base_drift(self):
         from workflow import store as wf_store
+        self._set_work_rounds(standard=1)
+        tree = self.gate_fixture()
+        # P2-1: 已完成的旧版单结论交付任务，只读检查应按历史标准通过而非误报 missing_code_review
         uid3 = self.create("--branch", "demo", title="P2-1 历史完成任务只读")["id"]
         self.call("gate", "run", "backend", tree, "--task", uid3, *self.review_flags(uid3, tree))
         self.call("task", "complete", uid3, "--rev", 2)
@@ -757,6 +858,9 @@ class TaskLevels(CLI):
         self.assertIn("blocked_code_review", chk5["gaps"])
         self.assertEqual(chk5["code_review"]["binding_id"], bid5_base2)
 
+    def test_p1_04_revert_to_historical_commit_aba_revalidation(self):
+        self._set_work_rounds(standard=1)
+        tree = self.gate_fixture()
         # Item 01 回归（A -> B -> A 切回历史提交）：
         # 场景 1（先测后审）：A 审过 -> B 门禁通过 -> 切回 A 跑门禁 -> 旧 A 通过不能放行、新 A 可登记 blocked 并拦截结案、迟到旧 A 报 CONFLICT
         sha_a = self.git(tree, "rev-parse", "HEAD")
@@ -961,6 +1065,128 @@ echo '{{"unit":3}}' > "$HOME_TEST_RESULTS"
             old_with_b, task_snap, "backend", "demo", None, True,
             work=work_obj, pin={"sha": sha_a, "base": "base1", "policy": "pol1"},
         ))
+
+    def test_max_rework_rounds_config_tracking_resolve_limit_warning_and_telemetry(self):
+        tree = self.gate_fixture()
+        # 1. 非法 max_rework_rounds 被 workflow 配置校验拒绝
+        wf_path = self.home / "config/workflow.json"
+        for bad_cap in ({"light": 0}, {"standard": True}, {"unknown": 1}, "2"):
+            wf_path.write_text(json.dumps({
+                "schema": 1,
+                "task_types": {"delivery": {"guard_config": {"code_review": {"max_rework_rounds": bad_cap}}}},
+            }), encoding="utf-8")
+            self.call("context", code=2, error="INVALID_DATA")
+
+        # 2. Work 可按需将 standard 上限收紧或保持为 2，且低于 Pack 默认 light/standard 不受反向限制
+        wf_path.write_text(json.dumps({
+            "schema": 1,
+            "task_types": {
+                "delivery": {
+                    "guard_config": {
+                        "code_review": {
+                            "rounds": {"standard": 2},
+                            "max_rework_rounds": {"standard": 2, "light": 1},
+                        }
+                    }
+                }
+            },
+        }), encoding="utf-8")
+
+        uid = self.create("--branch", "demo", "--level", "standard",
+                          "--acceptance", "测试返工上限与遥测", title="验证审查返工上限")["id"]
+        # 初始先审后测：--tree 取 review_target，默认视图可见 rework 字段，--view review 严格隐藏
+        ctx0 = self.call("context", "--task", uid, "--tree", tree)
+        rt0 = ctx0["review_target"]
+        self.assertEqual(rt0["rework_rounds"], 0)
+        self.assertEqual(rt0["max_rework_rounds"], 2)
+        self.assertFalse(rt0["rework_limit_reached"])
+        rev_ctx0 = self.call("context", "--task", uid, "--view", "review", "--tree", tree)
+        for hidden in ("rework_rounds", "max_rework_rounds", "rework_limit_reached"):
+            self.assertNotIn(hidden, rev_ctx0["review_target"])
+
+        # 3. 同一版本被两位审查员 blocked 仅计 1 轮；--resolve-review 全部解除后返工计数归零（误报不耗预算）
+        bid1 = rt0["binding_id"]
+        r1 = self.invoke("task", "advance", uid, "--rev", 1, "--tree", tree,
+                         "--review", "blocked", "--reviewer", "host:r1a", "--review-of", bid1)
+        self.assertEqual(r1["warnings"], [])
+        self.call("task", "advance", uid, "--rev", r1["result"]["rev"], "--tree", tree,
+                  "--review", "blocked", "--reviewer", "host:r1b", "--review-of", bid1)
+        ctx_after_r1 = self.call("context", "--task", uid, "--tree", tree)
+        self.assertEqual(ctx_after_r1["review_target"]["rework_rounds"], 1)
+        self.assertFalse(ctx_after_r1["review_target"]["rework_limit_reached"])
+        # 先解除 1 个，仍有另 1 个未解除 -> 仍计 1 轮
+        res1 = self.call("task", "advance", uid, "--rev", ctx_after_r1["task"]["rev"], "--tree", tree,
+                         "--review", "pass", "--reviewer", "host:res1", "--review-of", bid1,
+                         "--resolve-review", "host:r1a", "--decision", "误报1")
+        self.assertEqual(self.call("context", "--task", uid, "--tree", tree)["review_target"]["rework_rounds"], 1)
+        # 解除第 2 个 -> 当前版本已无阻塞 -> 误报不占用返工轮次，rework_rounds 回到 0
+        res2 = self.call("task", "advance", uid, "--rev", res1["rev"], "--tree", tree,
+                         "--review", "pass", "--reviewer", "host:res2", "--review-of", bid1,
+                         "--resolve-review", "host:r1b", "--decision", "误报2")
+        self.assertEqual(self.call("context", "--task", uid, "--tree", tree)["review_target"]["rework_rounds"], 0)
+
+        # 4. 真实发生两轮不同提交的 blocked -> 触达 max_rework_rounds=2，advance / context / check 全部亮熔断告警
+        self.commit(tree, "rework-1.txt")
+        bid2 = self.call("context", "--task", uid, "--tree", tree)["review_target"]["binding_id"]
+        b2 = self.invoke("task", "advance", uid, "--rev", res2["rev"], "--tree", tree,
+                         "--review", "blocked", "--reviewer", "host:r2", "--review-of", bid2)
+        self.assertFalse(any("打回已达上限" in w for w in b2["warnings"]))
+
+        self.commit(tree, "rework-2.txt")
+        bid3 = self.call("context", "--task", uid, "--tree", tree)["review_target"]["binding_id"]
+        b3 = self.invoke("task", "advance", uid, "--rev", b2["result"]["rev"], "--tree", tree,
+                         "--review", "blocked", "--reviewer", "host:r3", "--review-of", bid3)
+        self.assertTrue(any("打回已达上限（2/2 轮）" in w for w in b3["warnings"]), b3["warnings"])
+
+        ctx_lim = self.invoke("context", "--task", uid, "--tree", tree)
+        self.assertEqual(ctx_lim["result"]["review_target"]["rework_rounds"], 2)
+        self.assertTrue(ctx_lim["result"]["review_target"]["rework_limit_reached"])
+        self.assertTrue(any("打回已达上限（2/2 轮）" in w for w in ctx_lim["warnings"]))
+        self.assertTrue(any("打回已达上限（2/2 轮）" in w for w in ctx_lim["result"]["check"]["evidence_warnings"]))
+
+        # 5. 达上限经人工拍板修复后，新版本 pass 达到 ready 后不再输出熔断告警，也不重复记录 rework_limit_reached
+        self.commit(tree, "rework-final-pass.txt")
+        bid4 = self.call("context", "--task", uid, "--tree", tree)["review_target"]["binding_id"]
+        p1 = self.invoke("task", "advance", uid, "--rev", b3["result"]["rev"], "--tree", tree,
+                         "--review", "pass", "--reviewer", "host:p1", "--review-of", bid4)
+        self.assertFalse(any("打回已达上限" in w for w in p1["warnings"]))
+        p2 = self.invoke("task", "advance", uid, "--rev", p1["result"]["rev"], "--tree", tree,
+                         "--key", "p2-idempotent",
+                         "--review", "pass", "--reviewer", "host:p2", "--review-of", bid4)
+        self.assertFalse(any("打回已达上限" in w for w in p2["warnings"]))
+        # 幂等重放（replayed）与重复无变更（unchanged）不应重复写入审查遥测
+        self.assertTrue(self.call("task", "advance", uid, "--rev", p1["result"]["rev"], "--tree", tree,
+                                  "--key", "p2-idempotent",
+                                  "--review", "pass", "--reviewer", "host:p2", "--review-of", bid4)["replayed"])
+        self.assertTrue(self.call("task", "advance", uid, "--rev", p2["result"]["rev"], "--tree", tree,
+                                  "--review", "pass", "--reviewer", "host:p2", "--review-of", bid4)["unchanged"])
+        ctx_ready = self.invoke("context", "--task", uid, "--tree", tree)
+        self.assertTrue(ctx_ready["result"]["review_target"]["ready"])
+        self.assertTrue(ctx_ready["result"]["review_target"]["rework_limit_reached"])
+        self.assertFalse(any("打回已达上限" in w for w in ctx_ready["warnings"]))
+
+        # 6. 验证 gate run --review blocked 也会透传熔断告警与审查遥测，且局部 max_rework_rounds 校验前后一致
+        from workflow.ext.coding import levels as coding_levels
+        coding_levels.validate_code_review_config({"rounds": {"light": 1, "standard": 1}, "max_rework_rounds": {"standard": 3}})
+        uid_gate = self.create("--branch", "demo", "--acceptance", "gate run 审查遥测", title="gate run 审查遥测")["id"]
+        bid_g = self.review_binding_id(uid_gate, tree)
+        g_blk = self.invoke("gate", "run", "backend", tree, "--task", uid_gate,
+                            "--review", "blocked", "--reviewer", "host:g1", "--review-of", bid_g)
+        self.assertTrue(any("打回已达上限（1/1 轮）" in w for w in g_blk["warnings"]), g_blk["warnings"])
+
+        # 7. 验证 events.jsonl 已记录准确非零 rework_rounds 且不重复计数 rework_limit_reached
+        events_path = self.root / ".local/retro/events.jsonl"
+        self.assertTrue(events_path.is_file())
+        review_events = [
+            json.loads(line) for line in events_path.read_text(encoding="utf-8").splitlines()
+            if line.strip() and json.loads(line).get("verdict") in ("pass", "blocked")
+        ]
+        self.assertEqual(len(review_events), 9)
+        self.assertEqual([e.get("rework_rounds") for e in review_events], [1, 1, 1, 0, 1, 2, 2, 2, 1])
+        self.assertEqual(sum(1 for e in review_events if e["verdict"] == "blocked"), 5)
+        self.assertEqual(sum(1 for e in review_events if e.get("resolved")), 2)
+        self.assertEqual(sum(1 for e in review_events if e.get("rework_limit_reached")), 2)
+
 
 
 
