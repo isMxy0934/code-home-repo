@@ -40,7 +40,8 @@ Home Repo 独立于具体 AI 工具，通过极简微内核（`./wf`）+ 可插�
 | Pack | 适用场景 | 核心能力与门禁 | 入口说明 |
 | --- | --- | --- | --- |
 | **`coding`**（默认） | 单仓 / 多仓软件研发 | 独立 Worktree、`active`/`observing` 事实状态、风险分级（`light`/`standard`）、可配置多轮独立盲审（`--view review`）、`gate run/push`、事后 `task deliver` 与 `dev`/`sat`/`prod` 远端验证 | [packs/coding/README.md](packs/coding/README.md) · [rules.md](packs/coding/rules.md) |
-| **`media`** | 纯图文内容创作（公众号图文、小红书/抖音图文及通用图文，不含视频制作） | 无代码仓目录资源（`dir`）、`content`（1→N 批量选题 → 大纲/正文共创定稿与内部双路盲审 → 文定后再出图打包 `ready/` SHA-256 锁定 → 质检清单 → 受管人工签收）与 `quick` 轻量流转、支持 Work 级 `style-*` 风格萃取与按需加载、结案与对外发布授权分离 | 私有扩展包（公开仓默认仅随附 `coding`，按 `packs/coding` 结构可自定义扩展） |
+| **`general`** | 通用轻量工作空间（学习专题、预研、知识整理、非代码项目） | 零代码仓/零门禁开销（支持 `--no-repo` 或挂载普通目录 `dir`），单一阶段 `active`，仅保留跨会话 `Idea`/`Plan`/`Task`/`Issue`/`Verify`/`Retro` 记忆与客观结论结案 | [packs/general/README.md](packs/general/README.md) · [rules.md](packs/general/rules.md) |
+| **`media`** | 纯图文内容创作（公众号图文、小红书/抖音图文及通用图文，不含视频制作） | 无代码仓目录资源（`dir`）、`content`（1→N 批量选题 → 大纲/正文共创定稿与内部双路盲审 → 文定后再出图打包 `ready/` SHA-256 锁定 → 质检清单 → 受管人工签收）与 `quick` 轻量流转、支持 Work 级 `style-*` 风格萃取与按需加载、结案与对外发布授权分离 | 私有扩展包（公开仓默认随附 `coding` 与 `general`，按 `packs/coding` 或 `packs/general` 结构可自定义扩展） |
 
 ### 推荐第三方开源 Skills（按 Pack 隔离安装，不入库）
 

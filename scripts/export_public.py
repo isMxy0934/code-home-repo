@@ -26,7 +26,7 @@ WHITELIST = (
     "site",
     "tests",
 )
-PUBLIC_PACKS = ("coding",)
+PUBLIC_PACKS = ("coding", "general")
 EXCLUDED_PATHS = (
     Path("docs/architecture-v6.md"),
 )

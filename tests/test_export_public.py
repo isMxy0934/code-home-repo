@@ -80,15 +80,16 @@ class ExportPublicTests(unittest.TestCase):
         # 首次导出：自动生成带 /work/* 与 /.local/ 的 .gitignore 与 work/.gitkeep
         res = self.run_export("--deny-file", str(self.deny))
         self.assertTrue(res["ok"])
-        self.assertEqual(res["packs"], ["coding"])
+        self.assertEqual(res["packs"], ["coding", "general"])
         self.assertTrue((self.dst / "README.md").is_file())
         self.assertTrue((self.dst / "scripts/demo.py").is_file())
         self.assertTrue((self.dst / "docs/workflow.md").is_file())
         self.assertTrue((self.dst / "packs/coding/workflow.json").is_file())
-        for excluded_pack in ("media", "training", "general", "private-extra"):
+        self.assertTrue((self.dst / "packs/general/workflow.json").is_file())
+        for excluded_pack in ("media", "training", "private-extra"):
             self.assertFalse(
                 (self.dst / "packs" / excluded_pack).exists(),
-                f"公开仓仅允许导出 coding Pack，不应导出 packs/{excluded_pack}",
+                f"公开仓仅允许导出 coding/general Pack，不应导出 packs/{excluded_pack}",
             )
         self.assertFalse((self.dst / "docs/architecture-v6.md").exists(), "草案 architecture-v6.md 不得导出到公开仓")
         self.assertTrue((self.dst / "work/.gitkeep").is_file())
@@ -113,8 +114,9 @@ class ExportPublicTests(unittest.TestCase):
 
         res2 = self.run_export("--deny-file", str(self.deny))
         self.assertTrue(res2["ok"])
-        self.assertEqual(res2["packs"], ["coding"])
+        self.assertEqual(res2["packs"], ["coding", "general"])
         self.assertTrue((self.dst / "packs/coding/workflow.json").is_file())
+        self.assertTrue((self.dst / "packs/general/workflow.json").is_file())
         self.assertFalse((self.dst / "packs/media").exists(), "目标仓残留旧 packs/media 必须被自动清理")
         self.assertFalse((self.dst / "docs/architecture-v6.md").exists())
         self.assertEqual((self.dst / "README.md").read_text(encoding="utf-8"), "# Updated README\n")
@@ -136,7 +138,7 @@ class ExportPublicTests(unittest.TestCase):
     def test_dry_run_and_tracked_private_file_guard(self):
         dry = self.run_export("--deny-file", str(self.deny), "--dry-run")
         self.assertTrue(dry["dry_run"])
-        self.assertEqual(dry["packs"], ["coding"])
+        self.assertEqual(dry["packs"], ["coding", "general"])
         self.assertFalse(self.dst.exists())
 
         # 若目标公开仓意外追踪了 work/ 下的私有文件，必须强阻断
