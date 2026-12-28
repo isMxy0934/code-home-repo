@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from workflow.cli import parser
 from workflow import core, operations
 from workflow.workspace import Workspace
+import wf_ui
 
 # 只列对外承诺的业务调用。通用选项在下方集中检查。
 V1 = {
@@ -131,14 +132,15 @@ class PublicAPI(unittest.TestCase):
                  *sorted((ROOT / "packs").glob("*/skills/*/SKILL.md")),
                  *sorted((ROOT / "work").glob("*/env/*/verification/*/SKILL.md"))]
         top_flags = set(self.cli._option_string_actions) | {"--help"}
-        single_cmds = {"dashboard", "context", "doctor", "search", "status", "init", "demo"}
+        single_cmds = {"dashboard", "context", "doctor", "search", "status", "init", "demo", "ui"}
+        live_commands = {**self.commands, "ui": wf_ui.build_parser()}
         for file in files:
             with self.subTest(file=file):
                 content = file.read_text()
                 self.assertNotRegex(content, r"work/(?:issues|verify|tasks|plans|ideas|cases)/|scripts/repos\.json")
                 for command in re.findall(r"\./wf ([a-z]+(?: [a-z]+(?:-[a-z]+)*)?)", content):
                     if command.split()[0] not in single_cmds:
-                        self.assertIn(command, self.commands)
+                        self.assertIn(command, live_commands)
                 snippets = [m.group(1) for m in re.finditer(r"`([^`\n]*\./wf\b[^`\n]*)`", content)]
                 in_fence, buf = False, ""
                 for line in content.splitlines():
@@ -180,10 +182,10 @@ class PublicAPI(unittest.TestCase):
                         elif i + 1 < len(tokens) and re.fullmatch(r"[a-z]+(?:-[a-z]+)*", tokens[i + 1]):
                             cmd, idx = f"{group} {tokens[i + 1]}", i + 2
                         else:
-                            self.assertIn(group, self.commands, f"{file}: {snip}")
+                            self.assertIn(group, live_commands, f"{file}: {snip}")
                             continue
-                        self.assertIn(cmd, self.commands, f"{file}: {snip}")
-                        valid_flags = set(self.commands[cmd]._option_string_actions) | top_flags
+                        self.assertIn(cmd, live_commands, f"{file}: {snip}")
+                        valid_flags = set(live_commands[cmd]._option_string_actions) | top_flags
                         for tok in tokens[idx:]:
                             flag = tok.strip("[](),.").split("=", 1)[0]
                             if flag.startswith("--") and re.fullmatch(r"--[a-z][a-z0-9-]*", flag):

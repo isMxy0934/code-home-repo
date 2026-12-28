@@ -8,27 +8,77 @@
 
 **本地优先、可插拔领域包（Pack）的个人多 Agent 工作流系统**（A local-first, pluggable multi-domain workflow system for AI agents）。
 
-Home Repo 独立于具体 AI 工具，通过极简微内核（`./wf`）+ 可插拔领域包（内置 `coding` 软件研发与 `media` 内容创作），帮你统一管理工作上下文、任务状态、操作方法、交付验证与复盘沉淀——平时由 AI 按既定事实状态与硬门禁自主推进开发、创作、排查、自修与验收，只在关键节点把方案取舍、权限边界与最终签收交给人拍板；即使更换 AI 工具或开启全新会话，你的工作体系与进度依然完整留在本地，由新的 Agent 无缝接手。
+Home Repo（WorkHub）独立于具体 AI 工具，通过极简微内核（`./wf` + `./wf-mcp`）+ 可插拔领域包（内置 `coding` 软件研发与 `general` 通用轻量底座，并支持按需扩展自定义领域包），帮你统一管理工作上下文、任务状态、操作方法、交付验证与复盘沉淀——平时由 AI 按既定事实状态与硬门禁自主推进开发、调研、排查、自修与验收，只在关键节点把方案取舍、权限边界与最终签收交给人拍板；即使更换 AI 工具或开启全新会话，你的工作体系与进度依然完整留在本地，由新的 Agent 无缝接手。
 
 - **在线交互演示（中 / EN）**：[https://ismxy0934.github.io/code-home-repo/](https://ismxy0934.github.io/code-home-repo/)（本地可直接打开 [site/index.html](site/index.html)）
 - **完整工作流与 CLI 契约**：[docs/workflow.md](docs/workflow.md)
 
 ---
 
+## 30 秒极速上手：2 步通过 MCP 接入你的项目
+
+不需要背命令，也不用切回本仓库目录——只要本机有 Git 和 Python 3.10+，把 `workhub` 接入任意支持 MCP 的 AI 客户端（Claude Code / Codex / Cursor / Antigravity / OpenCode 等），即可直接回到自己的项目目录开工。
+
+### 已下载本仓库？只需 2 步
+
+1. **在你的 AI 客户端中配置本地 stdio MCP**（用 `which python3` 查看 Python 绝对路径，写入后刷新 MCP 或新开会话生效）：
+
+```json
+{
+  "mcpServers": {
+    "workhub": {
+      "command": "<本机 python3 绝对路径>",
+      "args": ["<你下载的目录>/wf-mcp"]
+    }
+  }
+}
+```
+
+2. **直接回到你自己的业务项目或学习目录开对话，把这句话发给 AI**：
+
+```text
+帮我用 workhub MCP 把当前目录接入 WorkHub：软件代码仓用 coding，学习/调研/轻量事项用 general（没有代码仓可直接无仓初始化）；建好后自动调用 workhub_context 接上上下文，以后每次开工先用 workhub_resolve → workhub_context 接续进度，按「先确认 Plan 再推 Task、完成后写客观结论」的节奏协作。
+```
+
+- **还没下载仓库？** 直接发给 AI 一句话让它连同 `git clone`、MCP 配置与首个工作空间一次装好：
+  <details>
+  <summary>展开：从零全自动安装提示词（复制直接发给 AI）</summary>
+
+  ```text
+  请帮我接入本地多 Agent 工作流中枢 WorkHub（https://github.com/isMxy0934/code-home-repo.git），我不需要了解它的内部命令，由你帮我完成安装、MCP 配置和初始化：
+
+  1. 检查环境并安装：确认本机有 Git 和 Python 3.10+（记住 python3 绝对路径），将仓库克隆到 ~/code-home-repo（如已存在则跳过），运行 ./wf --help 确认可用。
+  2. 接入 MCP：按你当前所在客户端的 MCP 配置方式，先给我看拟写入的配置，经我确认后注册名为 `workhub` 的本地 stdio MCP：
+     - command: <本机 python3 绝对路径>
+     - args: ["<克隆目录绝对路径>/wf-mcp"]
+     注册后提醒我刷新 MCP 或新开会话生效。
+  3. 带我建第一个工作空间（说人话，不要抛术语）：只问我 2 个问题——
+     ① 我想先管什么（软件工程代码项目用 `coding`，学习/调研/个人事务用 `general`）？
+     ② 对应的本地目录路径在哪（如没有代码仓可直接无仓初始化）？
+     得到回答后，通过 `workhub_init`（或 `./wf init`）帮我建好第一个工作空间并自检通过。
+  4. 告诉我以后怎么用（极简 2 句）：
+     - 以后我在任意项目里跟你开工时，请先自动调用 `workhub_resolve` → `workhub_context` 接上上下文；
+     - 遵循「先确认 Plan 再开工、按 `dashboard` / `search(kind='task', ready=true)` 领单推进、完成后写客观结论」；平时我可以运行 `~/code-home-repo/wf ui` 在浏览器打开可视化驾驶舱看进度和拍板。
+  ```
+  </details>
+- **可视化驾驶舱**：配好后随时在本仓库运行 `./wf ui`（或在任意目录跑 `~/code-home-repo/wf ui`），即可在本机浏览器打开 **WorkHub Cockpit**（查看方案进度链、划词批注、确认方案与签收）。
+
+---
+
 ## 核心理念与五大能力
 
-- **Agent-agnostic**：与具体 AI 工具解耦，兼容能读取规则并调用本地 CLI 的任意 Agent（Codex / Claude Code / Cursor / Antigravity…）。
+- **Agent-agnostic**：与具体 AI 工具解耦，兼容能读取规则并调用本地 CLI / MCP 的任意 Agent（Codex / Claude Code / Cursor / Antigravity…）。
 - **Local-first**：工作上下文、任务状态与复盘资产全部以 Markdown + 可重建 SQLite 索引留在本地，完全由你掌握。
 - **Stateful**：工作记忆独立于聊天会话，支持跨会话、跨 Agent 无缝交接与历史考古。
 - **Verifiable**：关键交付与签收绑定精确代码版本、产物 SHA-256 快照与客观验收证据，支持独立隔离盲审。
-- **Pluggable & Evolvable**：微内核零领域耦合，内置 `coding` / `media` 双官方包并支持自定义 Pack；通过反馈与复盘持续演进。
+- **Pluggable & Evolvable**：微内核零领域耦合，内置 `coding` 软件研发与 `general` 通用轻量底座，并支持按需扩展自定义 Pack；通过反馈与复盘持续演进。
 
 | 核心能力 | 解决的问题 | 落地机制 |
 | --- | --- | --- |
 | **Context · 工作上下文** | AI 怎么一次看懂项目，又不撑爆上下文？ | 全局常驻规则 < 50 行、`./wf context` 单入口装配、`packs/<pack>/rules.md` 按领域下发、`--outline` / `--section` / 批量 `show` 渐进读取 |
 | **Continuity · 工作连续性** | 换个会话或换个 Agent，怎么接着干？ | `Idea` / `Issue` / `Plan` / `Task` 事实状态、`./wf dashboard`、多词 FTS5 历史检索、同 Plan 兄弟任务 `siblings` |
-| **Execution · 领域执行** | AI 怎么按我验证过的方式做事？ | 可插拔领域 Pack（`coding` / `media`）、按需 `Skills` 目录、自描述 `./wf` CLI、隔离 `Worktree` 与 `Env` 封装 |
-| **Verification · 可信验证** | 怎么确认真的做对了、没改坏？ | `coding`：风险分级 + 可配置多轮隔离盲审（`--view review`）+ `Gate` 门禁 + 事后交付/上线验证；`media`：`--artifact` SHA-256 锁定 + 质检清单 + 受管 `./wf task signoff` |
+| **Execution · 领域执行** | AI 怎么按我验证过的方式做事？ | 可插拔领域 Pack（`coding` / `general` 及自定义扩展）、按需 `Skills` 目录、自描述 `./wf` CLI 与 `./wf-mcp`、隔离 `Worktree` 与 `Env` 封装 |
+| **Verification · 可信验证** | 怎么确认真的做对了、没改坏？ | `coding`：风险分级 + 可配置多轮隔离盲审（`--view review`）+ `Gate` 门禁 + 事后交付/上线验证；`general`：客观结论结案；扩展非代码包支持 `--artifact` SHA-256 锁定 + 质检清单 + 受管 `./wf task signoff` |
 | **Evolution · 持续演进** | 踩过的坑怎么留下来，防止规则越改越重？ | 静默 `Feedback`、脱敏遥测（`./wf retro stats`）、`wf-retro` 复盘下沉与规则减法 |
 
 ---
@@ -59,7 +109,6 @@ Home Repo 独立于具体 AI 工具，通过极简微内核（`./wf`）+ 可插�
 # 预览并按 Pack 安装（只写入 .local/vendor-skills/，已存在默认跳过；加 --update 显式更新）
 python3 scripts/sync_vendor_skills.py --pack coding --dry-run
 python3 scripts/sync_vendor_skills.py --pack coding
-python3 scripts/sync_vendor_skills.py --pack media
 
 # 检查当前 Work 所属 Pack 的第三方 Skill 本机就绪状态（只读，绝不自动下载）
 ./wf doctor --local
@@ -67,7 +116,7 @@ python3 scripts/sync_vendor_skills.py --pack media
 
 ---
 
-## 5 分钟零基础上手（不需要背命令）
+## 5 分钟手动上手 / 命令行用法
 
 **前置环境**：macOS / Linux，Python 3.10+，Git（核心框架零第三方依赖，仅依赖 Python 标准库与 Git；业务验收按需接入项目工具）。
 
@@ -82,13 +131,13 @@ cd code-home-repo
 
 > **多目录工作区提示**：如果 AI 工具开启了目录沙箱限制，建议把需要读写的业务代码仓或素材目录一并加入工作区。
 
-### 第 2 步：把这句话发给 AI，让它带你初始化
+### 第 2 步：在仓库内直接对话触发引导（或用 CLI 初始化）
 
-复制下面这段开场白直接发给 AI（会触发 [`wf-onboarding`](.agents/skills/wf-onboarding/SKILL.md) 引导技能）：
+已手动克隆到本地并在仓库根目录打开 AI 后，也可直接发送下面这句话触发 [`wf-onboarding`](.agents/skills/wf-onboarding/SKILL.md) 引导技能：
 
 ```text
 我是第一次使用 Home Repo，请阅读项目说明，带我完成初始化。
-先了解我的项目类型（代码研发还是内容创作），帮我确认 Work（工作空间）名称、领域 Pack、本地仓库或目录路径及读写权限，再调用 ./wf init 生成配置并验证生效。
+先了解我的项目类型（软件研发 coding、学习/调研/轻量事项 general，或自定义领域包），帮我确认 Work（工作空间）名称、领域 Pack、本地仓库或目录路径及读写权限，再调用 ./wf init 生成配置并验证生效。
 ```
 
 *（如果你习惯命令行，也可以直接跑下面 3 行：）*
@@ -100,8 +149,8 @@ cd code-home-repo
 # 2. 初始化软件研发工作空间（coding Pack，单仓/多仓均适用）
 ./wf init acme --repo-path backend=/path/to/api --ref-path web=/path/to/web
 
-# 3. 或初始化内容创作工作空间（media Pack，挂载本地素材与成稿目录）
-./wf init studio --pack media --dir-path drafts=/path/to/drafts --ref-dir-path assets=/path/to/assets
+# 3. 或初始化通用轻量工作空间（general Pack，支持无仓或挂载本地目录）
+./wf init study --pack general --no-repo --dir-path notes=/path/to/notes
 ```
 
 ---
@@ -131,9 +180,9 @@ flowchart TB
     AI --> CTX["./wf context（个人规则 · Pack 规则 · Work 规则 · 能力目录 · 工作记忆）"]
     CTX --> CORE["微内核 · Work / Resource / Record / FTS5 / Guard / Signoff"]
     CORE --> P1["Pack: coding（Worktree · Gate · 盲审 · Env）"]
-    CORE --> P2["Pack: media（产物 SHA-256 锁定 · 质检 · 签收）"]
+    CORE --> P2["Pack: general / 自定义扩展（轻量记忆 · 可选产物签收）"]
     P1 --> B1["业务代码仓库"]
-    P2 --> B2["本地文稿 / 素材目录"]
+    P2 --> B2["本地学习 / 调研 / 创作目录"]
     CORE --> EV["Feedback / Retro Stats / wf-retro"]
     EV -.->|经人工确认后沉淀| CTX
 ```
@@ -149,8 +198,9 @@ flowchart TB
 ### 常用 CLI 速查
 
 ```sh
-# 零污染体验 & 环境自检
+# 零污染体验、可视化驾驶舱 & 环境自检
 ./wf demo
+./wf ui
 ./wf doctor --local
 
 # 统一上下文 & 独立盲审视角（只读沙箱自动降级内存索引）

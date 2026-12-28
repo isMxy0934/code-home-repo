@@ -369,6 +369,8 @@ class Doctor:
             for line_no, line in enumerate(text.splitlines(), 1):
                 source = f"{key}:{line_no}"
                 for ref in set(re.findall(r"(?<![\w-])wf-[a-z0-9]+(?:-[a-z0-9]+)*(?![\w-])", line)):
+                    if ref == "wf-mcp":  # 根目录 stdio MCP 可执行入口，非 wf-* Skill
+                        continue
                     if ref not in self.skills:
                         self.errors.append(f"{source} 未找到工作流 {ref}")
                 for link in re.findall(r"\]\(([^) ]+)\)", line):
