@@ -2194,13 +2194,23 @@ class V6PacksTests(unittest.TestCase):
         self.assertEqual(task["status"], "active")
         self.assertEqual(task["repos"], [])
 
-        # 缺 conclusion 时被门禁拦住
+        # 方案未确认且缺 conclusion 时同时被防抢跑守卫与结案门禁拦住
         chk_missing = self.run_wf("--work", "study-demo", "task", "check", task["id"], code=4)["result"]
         self.assertIn("missing_conclusion", chk_missing["gaps"])
+        self.assertIn(f"plan:{plan['id']}:plan_unconfirmed", chk_missing["gaps"])
         comp_blocked = self.run_wf("--work", "study-demo", "task", "complete", task["id"], "--rev", "1", code=4)
         self.assertIn("missing_conclusion", comp_blocked["error"]["gaps"])
+        self.assertIn(f"plan:{plan['id']}:plan_unconfirmed", comp_blocked["error"]["gaps"])
 
-        # 写 conclusion 后顺利结案
+        # 仅补 conclusion 但方案仍为 draft 时，仍禁止抢跑结案
+        comp_unconfirmed = self.run_wf(
+            "--work", "study-demo", "task", "complete", task["id"], "--rev", "1",
+            "--conclusion", "实验 A 吞吐高 20%，选型方案 A。", code=4,
+        )
+        self.assertIn(f"plan:{plan['id']}:plan_unconfirmed", comp_unconfirmed["error"]["gaps"])
+
+        # 确认方案后自动解锁，写 conclusion 顺利结案
+        self.run_wf("--work", "study-demo", "plan", "confirm", plan["id"], "--rev", str(plan["rev"]))
         done = self.run_wf(
             "--work", "study-demo", "task", "complete", task["id"], "--rev", "1",
             "--conclusion", "实验 A 吞吐高 20%，选型方案 A。",

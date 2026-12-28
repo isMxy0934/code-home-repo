@@ -469,6 +469,166 @@ class TaskDagTests(CLI):
         self.assertTrue(ds["escalation_needed"])
         self.assertEqual({n["id"] for n in ds["nodes"]}, {t_done["id"], t_ready["id"], t_blocked["id"], t_stalled["id"]})
 
+    def test_draft_plan_anti_jumping_guard_unlock_archived_and_review_isolation(self):
+        """方案 A 全链路防抢跑回归：无 Plan 轻量单、draft Plan 拦截（coding & general）、confirm 解锁、archived 不阻塞、盲审零泄漏。"""
+        # 1) 无 Plan 轻量单：不挂 Plan、无 depends_on -> 直接 ready，可正常 complete
+        t_free = self.call("task", "create", "--repo", "backend", "--type", "review",
+                           "--title", "无方案轻量单", "--acceptance", "直接复核")
+        dash_free = self.call("dashboard")["dag"]
+        self.assertEqual([x["id"] for x in dash_free["ready_tasks"]], [t_free["id"]])
+        self.assertEqual([x["id"] for x in self.call("task", "list", "--ready")["items"]], [t_free["id"]])
+        self.assertEqual(
+            self.call("task", "complete", t_free["id"], "--rev", str(t_free["rev"]), "--conclusion", "轻量单已完成")["status"],
+            "done",
+        )
+
+        # 2) coding 下关联 draft Plan 的 Task：DAG 归入 blocked（不 stall）、task show 透出 blocked_by、全链路硬拦截
+        tree_seed = self._setup_closed_loop(target_branch="auto-dev", branch="feat-seed")
+        draft_plan = self.call(
+            "plan", "create", "--repo", "backend", "--title", "待拍板重构方案",
+            data={"body": "## 阶段\n- T1 底座\n- T2 收敛"},
+        )
+        pid = draft_plan["id"]
+        t1 = self.task("--link", pid, title="草稿方案子任务 T1")
+        t2 = self.task("--link", pid, "--depends-on", t1["id"], title="草稿方案下游 T2")
+
+        dash = self.call("dashboard")["dag"]
+        self.assertEqual(dash["ready_tasks"], [])
+        self.assertEqual(dash["stalled_tasks"], [])
+        self.assertFalse(dash["escalation_needed"])
+        blocked_map = {x["id"]: x for x in dash["blocked_tasks"]}
+        self.assertEqual(set(blocked_map), {t1["id"], t2["id"]})
+        self.assertEqual(
+            blocked_map[t1["id"]]["blocked_by"],
+            [{"id": pid, "title": "待拍板重构方案", "status": "draft", "reason": "plan_unconfirmed"}],
+        )
+        self.assertEqual([x["reason"] for x in blocked_map[t2["id"]]["blocked_by"]], ["pending", "plan_unconfirmed"])
+        self.assertEqual(self.call("task", "list", "--ready")["items"], [])
+
+        # task show（单条 & 批量）即使 depends_on 为空也透出 blocked_by；plan show.dag_summary 精确汇总
+        show_t1 = self.call("task", "show", t1["id"])
+        self.assertNotIn("depends_on", show_t1)
+        self.assertEqual(show_t1["blocked_by"][0]["id"], pid)
+        self.assertEqual(show_t1["blocked_by"][0]["reason"], "plan_unconfirmed")
+        batch = self.call("task", "show", t1["id"], t2["id"])["items"]
+        self.assertEqual(batch[0]["blocked_by"][0]["reason"], "plan_unconfirmed")
+
+        plan_def = self.call("plan", "show", pid)
+        self.assertEqual(plan_def["dag_summary"]["ready"], [])
+        self.assertEqual(set(plan_def["dag_summary"]["blocked"]), {t1["id"], t2["id"]})
+        self.assertEqual(plan_def["dag_summary"]["stalled"], [])
+        self.assertFalse(plan_def["dag_summary"]["escalation_needed"])
+
+        # task check 暴露 plan:<PLAN-ID>:plan_unconfirmed 缺口与清晰诊断
+        chk1 = self.call("task", "check", t1["id"], code=4)
+        self.assertFalse(chk1["ready"])
+        self.assertIn(f"plan:{pid}:plan_unconfirmed", chk1["gaps"])
+        self.assertEqual(chk1["blocked_by"][0]["id"], pid)
+        diag1 = next(d for d in chk1["diagnostics"] if d["code"] == "plan_unconfirmed")
+        self.assertEqual(diag1["target"], pid)
+        self.assertIn(f"plan confirm {pid} --rev {draft_plan['rev']}", diag1["next_action"])
+        act1 = next(a for a in chk1["next_actions"] if a["action"] == "confirm_plan")
+        self.assertEqual(act1["target"], pid)
+        self.assertIn(f"plan confirm {pid} --rev {draft_plan['rev']}", act1["cmd"])
+
+        # 硬门禁拦截：worktree add / gate run / gate push / gate land / task advance --stage / task complete
+        for op_args in (
+            ("worktree", "add", "backend", "feat-draft-t1", "--task", t1["id"]),
+            ("gate", "run", "backend", tree_seed, "--task", t1["id"], "--dry-run"),
+            ("gate", "push", "backend", tree_seed, "--task", t1["id"], "--dry-run"),
+            ("gate", "land", "backend", tree_seed, "--task", t1["id"], "--dry-run"),
+            ("task", "advance", t1["id"], "--rev", str(t1["rev"]), "--stage", "observing"),
+        ):
+            err = self.invoke(*op_args, code=4, error="INCOMPLETE")
+            self.assertEqual(err["error"]["reason"], "PLAN_UNCONFIRMED", op_args)
+            self.assertEqual(err["error"]["blocked_by"][0]["id"], pid)
+
+        # 混合阻塞（T2 同时被未完成上游 T1 与 draft Plan 阻塞）保持 reason=UPSTREAM_UNFINISHED 且列出全部阻塞项
+        err_mix = self.invoke("worktree", "add", "backend", "feat-draft-t2", "--task", t2["id"], code=4, error="INCOMPLETE")
+        self.assertEqual(err_mix["error"]["reason"], "UPSTREAM_UNFINISHED")
+        self.assertEqual([b["reason"] for b in err_mix["error"]["blocked_by"]], ["pending", "plan_unconfirmed"])
+
+        # 无 --stage 的元信息补充仍允许；task complete 硬拦截
+        adv_t1 = self.call("task", "advance", t1["id"], "--rev", str(t1["rev"]), "--decision", "记录待拍板前提")
+        err_comp = self.invoke("task", "complete", t1["id"], "--rev", str(adv_t1["rev"]), code=4, error="INCOMPLETE")
+        self.assertIn(f"plan:{pid}:plan_unconfirmed", err_comp["error"]["gaps"])
+
+        # 盲审视图物理隔离回归：关联 draft Plan 时 --view review 同样零泄漏
+        plan_rev = self.call("plan", "show", pid, "--view", "review")
+        for forbidden in ("dag_summary", "blocked_by", "stalled_tasks", "escalation_needed", "depends_on"):
+            self.assertNotIn(forbidden, plan_rev)
+        ctx_rev = self.call("context", "--task", t1["id"], "--view", "review")
+        for forbidden in ("dag_summary", "blocked_by", "stalled_tasks", "escalation_needed", "depends_on", "siblings"):
+            self.assertNotIn(forbidden, ctx_rev)
+            self.assertNotIn(forbidden, ctx_rev["task"])
+
+        # 3) plan confirm 解锁：T1 瞬间进入 ready_tasks 与 task list --ready，T2 仍因 T1 未完成保持 blocked
+        self.call("plan", "confirm", pid, "--rev", str(draft_plan["rev"]))
+        dash_after = self.call("dashboard")["dag"]
+        self.assertEqual([x["id"] for x in dash_after["ready_tasks"]], [t1["id"]])
+        self.assertEqual([x["id"] for x in dash_after["blocked_tasks"]], [t2["id"]])
+        self.assertEqual([b["reason"] for b in dash_after["blocked_tasks"][0]["blocked_by"]], ["pending"])
+        self.assertEqual([x["id"] for x in self.call("task", "list", "--ready")["items"]], [t1["id"]])
+        self.assertNotIn("blocked_by", self.call("task", "show", t1["id"]))
+
+        # 4) archived Plan 不阻塞：历史关联已归档方案的任务不触发 plan_unconfirmed
+        p_arch = self.call("plan", "create", "--repo", "backend", "--title", "已归档历史方案",
+                           data={"body": "## 归档测试"})
+        self.call("plan", "confirm", p_arch["id"], "--rev", str(p_arch["rev"]))
+        t_arch = self.call("task", "create", "--repo", "backend", "--type", "review",
+                           "--link", p_arch["id"], "--title", "归档方案关联任务", "--acceptance", "完成核对")
+        # 将方案标记为 archived 模拟已归档方案上的历史任务（同时兼容带 @<ver> 后缀与不存在的 PLAN-* ID 不误杀）
+        p_file = self.home / "plans" / f"{p_arch['id']}.md"
+        raw_p = p_file.read_text(encoding="utf-8")
+        hp, sp, bp = raw_p.partition("\n---\n")
+        mp = json.loads(hp[4:])
+        mp["status"] = "archived"
+        p_file.write_text("---\n" + json.dumps(mp, ensure_ascii=False, sort_keys=True) + sp + bp, encoding="utf-8")
+        ready_with_arch = {x["id"] for x in self.call("task", "list", "--ready")["items"]}
+        self.assertIn(t_arch["id"], ready_with_arch)
+        chk_arch = self.call("task", "check", t_arch["id"], code=4)
+        self.assertNotIn(f"plan:{p_arch['id']}:plan_unconfirmed", chk_arch["gaps"])
+        self.assertNotIn("blocked_by", chk_arch)
+        done_arch = self.call("task", "complete", t_arch["id"], "--rev", str(t_arch["rev"]), "--conclusion", "归档方案不阻塞")
+        self.assertEqual(done_arch["status"], "done")
+
+        # 5) general Pack 下全链路验证：draft 拦截 -> plan confirm 解锁 T1 -> T1 complete 解锁 T2 -> T2 complete
+        if (ROOT / "packs/general/workflow.json").is_file():
+            shutil.copytree(ROOT / "packs/general", self.root / "packs/general", dirs_exist_ok=True)
+            self.call("init", "study-dag", "--pack", "general", "--no-repo")
+            gp = self.call("--work", "study-dag", "plan", "create", "--title", "通用研究路线",
+                           data={"body": "## 路线\n- 阶段 1\n- 阶段 2"})
+            gt1 = self.call("--work", "study-dag", "task", "create", "--title", "研究任务 T1", "--link", gp["id"])
+            gt2 = self.call("--work", "study-dag", "task", "create", "--title", "研究任务 T2",
+                            "--link", gp["id"], "--depends-on", gt1["id"])
+            gd0 = self.call("--work", "study-dag", "dashboard")["dag"]
+            self.assertEqual(gd0["ready_tasks"], [])
+            self.assertEqual(gd0["stalled_tasks"], [])
+            self.assertFalse(gd0["escalation_needed"])
+            self.assertEqual({x["id"] for x in gd0["blocked_tasks"]}, {gt1["id"], gt2["id"]})
+            self.assertEqual(self.call("--work", "study-dag", "task", "list", "--ready")["items"], [])
+            g_chk = self.call("--work", "study-dag", "task", "check", gt1["id"], code=4)
+            self.assertIn(f"plan:{gp['id']}:plan_unconfirmed", g_chk["gaps"])
+            err_g_comp = self.invoke(
+                "--work", "study-dag", "task", "complete", gt1["id"], "--rev", str(gt1["rev"]),
+                "--conclusion", "尝试抢跑结案", code=4, error="INCOMPLETE",
+            )
+            self.assertIn(f"plan:{gp['id']}:plan_unconfirmed", err_g_comp["error"]["gaps"])
+
+            # confirm 后 T1 立即 ready，T2 仍等 T1
+            self.call("--work", "study-dag", "plan", "confirm", gp["id"], "--rev", str(gp["rev"]))
+            self.assertEqual([x["id"] for x in self.call("--work", "study-dag", "task", "list", "--ready")["items"]], [gt1["id"]])
+            gd1 = self.call("--work", "study-dag", "dashboard")["dag"]
+            self.assertEqual([x["id"] for x in gd1["ready_tasks"]], [gt1["id"]])
+            self.assertEqual([x["id"] for x in gd1["blocked_tasks"]], [gt2["id"]])
+            self.assertEqual(gd1["blocked_tasks"][0]["blocked_by"][0]["reason"], "pending")
+
+            # T1 完成后 T2 自动解锁并顺利结案
+            self.call("--work", "study-dag", "task", "complete", gt1["id"], "--rev", str(gt1["rev"]), "--conclusion", "T1 完成")
+            self.assertEqual([x["id"] for x in self.call("--work", "study-dag", "task", "list", "--ready")["items"]], [gt2["id"]])
+            done_gt2 = self.call("--work", "study-dag", "task", "complete", gt2["id"], "--rev", str(gt2["rev"]), "--conclusion", "T2 完成")
+            self.assertEqual(done_gt2["status"], "done")
+
 
 if __name__ == "__main__":
     unittest.main()

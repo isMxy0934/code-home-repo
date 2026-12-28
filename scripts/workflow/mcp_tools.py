@@ -182,7 +182,14 @@ def _infer_kind_from_id(uid):
     return None
 
 
-def _mcp_hint_for_action(action_name, *, work_name, task_id, rev, review_digest=None, target=None):
+def _extract_rev_from_cmd(cmd_text):
+    if not isinstance(cmd_text, str):
+        return None
+    m = re.search(r"--rev\s+(\d+)\b", cmd_text)
+    return int(m.group(1)) if m else None
+
+
+def _mcp_hint_for_action(action_name, *, work_name, task_id, rev, review_digest=None, target=None, plan_rev=None):
     if action_name == "pin_artifacts":
         return {
             "mcp_tool": "workhub_task_action",
@@ -199,9 +206,11 @@ def _mcp_hint_for_action(action_name, *, work_name, task_id, rev, review_digest=
             "mcp_args": {"work": work_name, "action": "advance", "task_id": task_id, "rev": rev, "acceptance": "<明确验收条件>"},
         }
     if action_name == "confirm_plan":
+        plan_id = target if isinstance(target, str) and target.startswith("PLAN-") else "<PLAN-ID>"
+        rev_val = plan_rev if isinstance(plan_rev, int) and plan_rev > 0 else "<PLAN-REV>"
         return {
             "mcp_tool": "workhub_record_write",
-            "mcp_args": {"work": work_name, "kind": "plan", "action": "confirm", "id": "<PLAN-ID>", "rev": "<PLAN-REV>"},
+            "mcp_args": {"work": work_name, "kind": "plan", "action": "confirm", "id": plan_id, "rev": rev_val},
         }
     if action_name in ("bind_case", "bind_production_window_case"):
         return {
@@ -248,6 +257,7 @@ def _project_check_for_mcp(result, *, work_name, task_id):
         "missing_conclusion": "set_conclusion",
         "missing_acceptance": "set_acceptance",
         "missing_confirmed_plan": "confirm_plan",
+        "plan_unconfirmed": "confirm_plan",
         "missing_cases": "bind_case",
         "missing_cross_repo_case": "bind_case",
         "missing_evidence": "record_verify",
@@ -275,7 +285,8 @@ def _project_check_for_mcp(result, *, work_name, task_id):
                 continue
             entry = dict(item)
             hint = _mcp_hint_for_action(entry.get("action"), work_name=work_name, task_id=task_id,
-                                        rev=rev, review_digest=rdig, target=entry.get("target"))
+                                        rev=rev, review_digest=rdig, target=entry.get("target"),
+                                        plan_rev=_extract_rev_from_cmd(entry.get("cmd")))
             if hint:
                 entry.update(hint)
                 entry.pop("cmd", None)
@@ -292,7 +303,8 @@ def _project_check_for_mcp(result, *, work_name, task_id):
             if entry.get("code") == "missing_candidate" and "artifact_digest" in (out.get("requirements") or ()):
                 act = "pin_artifacts"
             hint = _mcp_hint_for_action(act, work_name=work_name, task_id=task_id, rev=rev,
-                                        review_digest=rdig, target=entry.get("target"))
+                                        review_digest=rdig, target=entry.get("target"),
+                                        plan_rev=_extract_rev_from_cmd(entry.get("next_action")))
             if hint:
                 entry.update(hint)
                 entry["next_action"] = f"调用 {hint['mcp_tool']}({json.dumps(hint['mcp_args'], ensure_ascii=False)})"

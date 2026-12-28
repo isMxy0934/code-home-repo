@@ -588,10 +588,11 @@ class MigrationGuards(CLI):
 
     def test_cannot_close_active_work_or_resolve_with_review(self):
         issue = self.call("issue", "record", "--title", "异常", "--repo", "backend")["id"]
-        plan = self.call("plan", "create", "--title", "优化")["id"]
+        plan = self.call("plan", "create", "--title", "优化", data={"body": "优化方案说明"})["id"]
+        self.call("plan", "confirm", plan, "--rev", 1)
         task = self.task("--link", plan, "--link", issue, kind="review")["id"]
         self.invoke("work", "archive", "demo", "--rev", 1, code=4)
-        archive = ("plan", "archive", plan, "--reason", "已评审", "--rev", 1)
+        archive = ("plan", "archive", plan, "--reason", "已评审", "--rev", 2)
         resolve = ("issue", "decide", issue, "--rev", 1, "--status", "resolved", "--reason", "已修")
         self.invoke(*archive, code=4)
         self.invoke(*resolve, code=4)

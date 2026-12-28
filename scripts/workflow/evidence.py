@@ -684,7 +684,8 @@ def _build_check_diagnostics(store, task, gaps, state, repo_paths):
             cmd = f"./wf --work {work_name} plan confirm <PLAN-ID> --rev <REV>"
             reason = "当前标准任务要求关联至少一个已确认（confirmed）的方案。"
             diags.append(dict(code=gap, gap=gap, target=tid, reason=reason, next_action=cmd))
-            add_action("confirm_plan", cmd, reason)
+            if not any(a["action"] == "confirm_plan" and a.get("target") for a in next_actions):
+                add_action("confirm_plan", cmd, reason)
         elif gap in ("missing_cases", "missing_cross_repo_case"):
             cmd = f"./wf --work {work_name} task advance {tid} --rev {rev} --case <CASE-ID@V>"
             reason = "缺少关联的跨仓固定版本验收用例。" if gap == "missing_cross_repo_case" else "当前任务要求绑定至少一个固定版本验收用例。"
@@ -725,6 +726,23 @@ def _build_check_diagnostics(store, task, gaps, state, repo_paths):
             reason = "任务存在未解除的 blocker 标记。" if gap == "blocked" else "当前候选存在未更正的受阻验证记录。"
             diags.append(dict(code=gap, gap=gap, target=tid, reason=reason, next_action=cmd))
             add_action("clear_blocker", cmd, reason)
+        elif gap.startswith("plan:"):
+            _, plan_id, plan_reason = gap.split(":", 2)
+            if plan_reason == "plan_unconfirmed":
+                plan_rev = "<REV>"
+                try:
+                    pdoc = store.get(plan_id, "plan")
+                    if pdoc.get("rev") is not None:
+                        plan_rev = str(pdoc["rev"])
+                except Error:
+                    pass
+                cmd = f"./wf --work {work_name} plan confirm {plan_id} --rev {plan_rev}"
+                reason = f"关联方案 {plan_id} 仍处于草稿阶段（draft），请先人工确认方案（plan confirm）后再推进或结单。"
+                diags.append(dict(code="plan_unconfirmed", gap=gap, target=plan_id, reason=reason, next_action=cmd))
+                add_action("confirm_plan", cmd, reason, target=plan_id)
+            else:
+                diags.append(dict(code=plan_reason, gap=gap, target=plan_id,
+                                  reason=f"关联方案 {plan_id} 状态未满足条件：{plan_reason}。"))
         elif gap.startswith("dep:"):
             _, dep_id, dep_reason = gap.split(":", 2)
             if dep_reason == "pending":
@@ -767,9 +785,9 @@ def check(store, task):
     dep_eval = dag.evaluate_dependencies(store, task)
     if dep_eval["depends_on"]:
         state["extras"]["depends_on"] = dep_eval["depends_on"]
-        if dep_eval["blocked_by"]:
-            state["extras"]["blocked_by"] = dep_eval["blocked_by"]
-            gaps.extend(dep_eval["gaps"])
+    if dep_eval["blocked_by"]:
+        state["extras"]["blocked_by"] = dep_eval["blocked_by"]
+        gaps.extend(dep_eval["gaps"])
     registry.run_check_hooks("init", ctx)
     ensure_results(ctx)
     ensure_links(ctx)

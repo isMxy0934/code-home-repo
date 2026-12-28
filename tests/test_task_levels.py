@@ -85,11 +85,17 @@ class TaskLevels(CLI):
         plan = self.call("plan", "create", "--repo", "backend", "--title", "方案", data={"body": "业务验收"})["id"]
         ref = self.case()
         uid = self.task("--risk", "performance", "--link", plan, "--link", ref, "--branch", "demo")["id"]
+        # 方案未确认前，门禁与核验均硬拦防抢跑
+        err_gate = self.invoke("gate", "run", "backend", tree, *self.review_flags(uid, tree), code=4, error="INCOMPLETE")
+        self.assertEqual(err_gate["error"]["reason"], "PLAN_UNCONFIRMED")
+        draft_gaps = self.call("task", "check", uid, code=4)["gaps"]
+        self.assertIn(plan + ":unconfirmed_plan", draft_gaps)
+        self.assertIn(f"plan:{plan}:plan_unconfirmed", draft_gaps)
+        # 确认方案后自动解锁门禁、证据登记与人工签收闭环
+        self.call("plan", "confirm", plan, "--rev", 1)
         self.call("gate", "run", "backend", tree, *self.review_flags(uid, tree))
         self.assertIn(ref + ":missing_evidence", self.call("task", "check", uid, code=4)["gaps"])
         self.call("verify", "record", "--task", uid, "--case", ref, data={"samples": {ref: SAMPLE}})
-        self.assertIn(plan + ":unconfirmed_plan", self.call("task", "check", uid, code=4)["gaps"])
-        self.call("plan", "confirm", plan, "--rev", 1)
         check = self.call("task", "check", uid, code=4)
         self.assertEqual(check["gaps"], [ref + ":needs_confirmation"])
         review = self.home / "config/reviews" / (uid + ".json")

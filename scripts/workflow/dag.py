@@ -5,6 +5,19 @@ from . import registry
 from .core import CLOSED, Error, require
 
 TASK_ID_RE = re.compile(r"^TASK-[a-f0-9]{12}$")
+PLAN_ID_RE = re.compile(r"^PLAN-[a-f0-9]+$")
+
+
+def _linked_plan_ids(task):
+    """从 task.links 提取去重保序的 PLAN-<hex> 基础 ID（兼容带 @<ver> 后缀）。"""
+    out = []
+    for ref in (task.get("links") or ()):
+        if not isinstance(ref, str):
+            continue
+        base = ref.partition("@")[0].strip()
+        if PLAN_ID_RE.fullmatch(base) and base not in out:
+            out.append(base)
+    return out
 
 
 def parse_depends_on(raw):
@@ -101,9 +114,10 @@ def validate_depends_on(store, task_id, raw_deps, *, existing=()):
 
 
 def evaluate_dependencies(store, task):
-    """评估任务依赖状态；无 depends_on 时 O(1) 短路，严格要求上游 status == 'done'。"""
+    """评估任务依赖与关联方案确认状态；无 depends_on 且无 PLAN-* 关联时 O(1) 短路。"""
     deps = list(task.get("depends_on") or ())
-    if not deps:
+    plan_ids = _linked_plan_ids(task)
+    if not deps and not plan_ids:
         return dict(depends_on=[], blocked_by=[], ready=True, gaps=[])
     blocked_by, gaps = [], []
     for dep_id in deps:
@@ -119,27 +133,43 @@ def evaluate_dependencies(store, task):
         reason = "upstream_cancelled" if status == "cancelled" else "pending"
         blocked_by.append(dict(id=dep_id, title=dep.get("title", ""), status=status, reason=reason))
         gaps.append(f"dep:{dep_id}:{reason}")
+    for plan_id in plan_ids:
+        try:
+            plan = store.get(plan_id, "plan")
+        except Error:
+            continue
+        if plan.get("status") == "draft":
+            blocked_by.append(dict(
+                id=plan_id,
+                title=plan.get("title", ""),
+                status="draft",
+                reason="plan_unconfirmed",
+            ))
+            gaps.append(f"plan:{plan_id}:plan_unconfirmed")
     return dict(depends_on=deps, blocked_by=blocked_by, ready=not blocked_by, gaps=gaps)
 
 
 def require_dependencies_done(store, task, *, operation=None, action=None):
-    """不可绕过依赖门禁：任一上游未 done 时立即硬阻断。"""
-    if not task.get("depends_on"):
-        return
+    """不可绕过依赖与方案确认门禁：任一上游未 done 或关联方案未 confirm 时立即硬阻断。"""
     ev = evaluate_dependencies(store, task)
     if ev["ready"]:
         return
     desc = ", ".join(f"{b['id']}({b['status'] or 'missing'})" for b in ev["blocked_by"])
-    details = dict(reason="UPSTREAM_UNFINISHED", blocked_by=ev["blocked_by"])
+    all_plan_unconfirmed = all(b.get("reason") == "plan_unconfirmed" for b in ev["blocked_by"])
+    has_plan_unconfirmed = any(b.get("reason") == "plan_unconfirmed" for b in ev["blocked_by"])
+    reason = "PLAN_UNCONFIRMED" if all_plan_unconfirmed else "UPSTREAM_UNFINISHED"
+    details = dict(reason=reason, blocked_by=ev["blocked_by"])
     if operation:
         details["operation"] = operation
     if action:
         details["action"] = action
-    raise Error(
-        "INCOMPLETE",
-        f"前置依赖任务未完成（{desc}），禁止继续推进或执行操作；请先完成上游任务或显式解除依赖。",
-        **details,
-    )
+    if all_plan_unconfirmed:
+        msg = f"关联方案尚在草稿阶段（draft）未确认（{desc}），禁止推进或执行操作；请先执行 plan confirm 确认方案后自动解锁。"
+    elif has_plan_unconfirmed:
+        msg = f"关联方案未确认且前置依赖任务未完成（{desc}），禁止继续推进或执行操作；请先执行 plan confirm 并完成上游任务。"
+    else:
+        msg = f"前置依赖任务未完成（{desc}），禁止继续推进或执行操作；请先完成上游任务或显式解除依赖。"
+    raise Error("INCOMPLETE", msg, **details)
 
 
 def stall_reasons(store, task, *, dep_eval=None, work=None):
@@ -181,8 +211,8 @@ def attach_task_fields(store, target, doc):
     ev = evaluate_dependencies(store, doc)
     if ev["depends_on"]:
         target["depends_on"] = ev["depends_on"]
-        if ev["blocked_by"]:
-            target["blocked_by"] = ev["blocked_by"]
+    if ev["blocked_by"]:
+        target["blocked_by"] = ev["blocked_by"]
     dpts = dependents_of(store, doc["id"])
     if dpts:
         target["dependents"] = dpts

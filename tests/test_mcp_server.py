@@ -1185,6 +1185,111 @@ class LocalMcpServerTests(unittest.TestCase):
             self.assertEqual(ctx["work"], "study-mcp")
             self.assertEqual(ctx["result"]["pack"], "general")
 
+    def test_draft_plan_guard_mcp_diagnostics_unlock_and_review_isolation(self):
+        """MCP 层回归：draft Plan 防抢跑诊断透传真实 plan_id/rev、confirm 后解锁、review profile 零泄漏。"""
+        server = build_server(root=self.root, profile="default")
+        review_server = build_server(root=self.root, profile="review")
+
+        def call(srv, name, arguments):
+            reply = srv.handle_message({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": name, "arguments": arguments},
+            })
+            return self._tool_payload(reply)
+
+        target_work = "study-guard"
+        if (ROOT / "packs/general/workflow.json").is_file():
+            inited, err = call(server, "workhub_init", {"work": target_work, "pack": "general", "no_repo": True})
+            self.assertFalse(err, inited)
+            create_extra = {}
+        else:
+            repo_dir = self.base / "mcp-guard-repo"
+            repo_dir.mkdir()
+            wt_base = self.base / "mcp-guard-wts"
+            wt_base.mkdir()
+            self._wf("init", target_work, "--pack", "coding", "--repo-path", f"api={repo_dir}", "--worktree-dir", str(wt_base))
+            create_extra = {"repos": ["api"], "task_type": "review"}
+
+        plan, err = call(server, "workhub_record_write", {
+            "work": target_work, "kind": "plan", "action": "create",
+            "title": "MCP 草稿防抢跑方案", "body": "## 目标\n- 等确认后再开工",
+            **({"repos": create_extra["repos"]} if "repos" in create_extra else {}),
+        })
+        self.assertFalse(err, plan)
+        pid = plan["result"]["id"]
+
+        t1, err = call(server, "workhub_record_write", {
+            "work": target_work, "kind": "task", "action": "create",
+            "title": "MCP 草稿子任务", "links": [pid], **create_extra,
+        })
+        self.assertFalse(err, t1)
+        t1_id = t1["result"]["id"]
+
+        # draft 阶段：dashboard.dag 归入 blocked_tasks 且不标 stalled，search(ready=True) 为空
+        dash, err = call(server, "workhub_read", {"work": target_work, "target": "dashboard"})
+        self.assertFalse(err, dash)
+        self.assertEqual(dash["result"]["dag"]["ready_tasks"], [])
+        self.assertEqual(dash["result"]["dag"]["stalled_tasks"], [])
+        self.assertFalse(dash["result"]["dag"]["escalation_needed"])
+        self.assertEqual(dash["result"]["dag"]["blocked_tasks"][0]["id"], t1_id)
+        self.assertEqual(dash["result"]["dag"]["blocked_tasks"][0]["blocked_by"][0]["reason"], "plan_unconfirmed")
+
+        ready_res, err = call(server, "workhub_read", {"work": target_work, "target": "search", "ready": True})
+        self.assertFalse(err, ready_res)
+        self.assertEqual(ready_res["result"]["items"], [])
+
+        # task check 投影 plan_unconfirmed 诊断并透传真实 plan_id 与 rev
+        chk, is_err = call(server, "workhub_task_action", {"work": target_work, "action": "check", "task_id": t1_id})
+        self.assertTrue(is_err)
+        self.assertIn(f"plan:{pid}:plan_unconfirmed", chk["result"]["gaps"])
+        self.assertEqual(chk["result"]["blocked_by"][0]["id"], pid)
+        self.assertTrue(any(
+            d.get("code") == "plan_unconfirmed"
+            and d.get("mcp_tool") == "workhub_record_write"
+            and d.get("mcp_args", {}).get("action") == "confirm"
+            and d.get("mcp_args", {}).get("id") == pid
+            and d.get("mcp_args", {}).get("rev") == 1
+            for d in chk["result"]["diagnostics"]
+        ), chk["result"]["diagnostics"])
+        self.assertTrue(any(
+            a.get("action") == "confirm_plan"
+            and a.get("mcp_tool") == "workhub_record_write"
+            and a.get("mcp_args", {}).get("id") == pid
+            and a.get("mcp_args", {}).get("rev") == 1
+            for a in chk["result"]["next_actions"]
+        ), chk["result"]["next_actions"])
+
+        # review profile 盲审隔离零泄漏
+        rev_plan, err = call(review_server, "workhub_read", {
+            "work": target_work, "target": "record", "kind": "plan", "ids": [pid], "view": "review",
+        })
+        self.assertFalse(err, rev_plan)
+        for forbidden in ("dag_summary", "blocked_by", "stalled_tasks", "escalation_needed", "depends_on"):
+            self.assertNotIn(forbidden, rev_plan["result"])
+        rev_ctx, err = call(review_server, "workhub_context", {
+            "work": target_work, "task": t1_id, "view": "review",
+        })
+        self.assertFalse(err, rev_ctx)
+        for forbidden in ("dag_summary", "blocked_by", "stalled_tasks", "escalation_needed", "depends_on"):
+            self.assertNotIn(forbidden, rev_ctx["result"])
+            self.assertNotIn(forbidden, rev_ctx["result"]["task"])
+
+        # confirm 方案后立即解锁
+        _, err = call(server, "workhub_record_write", {
+            "work": target_work, "kind": "plan", "action": "confirm", "id": pid, "rev": 1,
+        })
+        self.assertFalse(err)
+        ready_after, err = call(server, "workhub_read", {"work": target_work, "target": "search", "ready": True})
+        self.assertFalse(err, ready_after)
+        self.assertEqual([x["id"] for x in ready_after["result"]["items"]], [t1_id])
+        done, err = call(server, "workhub_task_action", {
+            "work": target_work, "action": "complete", "task_id": t1_id, "rev": 1, "conclusion": "确认后正常结案",
+        })
+        self.assertFalse(err, done)
+        self.assertEqual(done["result"]["status"], "done")
+
 
 if __name__ == "__main__":
     unittest.main()
