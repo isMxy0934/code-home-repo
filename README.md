@@ -15,53 +15,73 @@ Home Repo（WorkHub）独立于具体 AI 工具，通过极简微内核（`./wf`
 
 ---
 
-## 30 秒极速上手：2 步通过 MCP 接入你的项目
+## 1 分钟极速上手（不用懂内部命令）
 
-不需要背命令，也不用切回本仓库目录——只要本机有 Git 和 Python 3.10+，把 `workhub` 接入任意支持 MCP 的 AI 客户端（Claude Code / Codex / Cursor / Antigravity / OpenCode 等），即可直接回到自己的项目目录开工。
+### 第 1 步：把 `workhub` MCP 接进你的 AI 工具（一次配置，所有项目共用）
 
-### 已下载本仓库？只需 2 步
+前置条件：本机有 **Git** 与 **Python 3.10+**。若尚未下载本仓库，先克隆到本地：
 
-1. **在你的 AI 客户端中配置本地 stdio MCP**（用 `which python3` 查看 Python 绝对路径，写入后刷新 MCP 或新开会话生效）：
+```bash
+git clone https://github.com/isMxy0934/code-home-repo.git ~/code-home-repo
+```
+
+然后按你常用的 AI 客户端二选一注册 `workhub` MCP（将 `<仓库绝对路径>` 替换为实际克隆目录，例如 `/path/to/code-home-repo`）：
+
+- **Codex（一行命令）**：
+
+```bash
+codex mcp add workhub -- "$(which python3)" "<仓库绝对路径>/wf-mcp"
+```
+
+等价写入 `~/.codex/config.toml`：
+
+```toml
+[mcp_servers.workhub]
+command = "/opt/homebrew/bin/python3"
+args = ["<仓库绝对路径>/wf-mcp"]
+```
+
+- **Antigravity / Claude / Cursor（JSON 配置）**：
 
 ```json
 {
   "mcpServers": {
     "workhub": {
-      "command": "<本机 python3 绝对路径>",
-      "args": ["<你下载的目录>/wf-mcp"]
+      "command": "/opt/homebrew/bin/python3",
+      "args": ["<仓库绝对路径>/wf-mcp"]
     }
   }
 }
 ```
 
-2. **直接回到你自己的业务项目或学习目录开对话，把这句话发给 AI**：
+> 提示：可用 `which python3` 查看并替换本机 Python 绝对路径；保存配置后，刷新 MCP 或新开会话即可生效。
 
-```text
-帮我用 workhub MCP 把当前目录接入 WorkHub：软件代码仓用 coding，学习/调研/轻量事项用 general（没有代码仓可直接无仓初始化）；建好后自动调用 workhub_context 接上上下文，以后每次开工先用 workhub_resolve → workhub_context 接续进度，按「先确认 Plan 再推 Task、完成后写客观结论」的节奏协作。
+### 第 2 步：把这 3 行话贴进「你自己的项目」或「Bot 人设」
+
+贴进你业务项目的 `AGENTS.md` / `CLAUDE.md`，或 Bot 的 `SOUL.md` / System Prompt。**只需写清楚 `work` 名字（消除歧义、Bot 必写），不用把 `pack` 写死**——`work.json` 是唯一事实源，日后从 `general` 升级到 `coding` 也不用改提示词：
+
+```markdown
+## 工作流管理（WorkHub MCP）
+- 本项目/Bot 归属 WorkHub 工作空间 **`work: <名字>`**（若本机尚未创建，先调用 `workhub_init` 按 `coding` 或 `general` 初始化并绑定当前目录）。
+- 每次开工先调 `workhub_context(work="<名字>")` 接上上下文与对应领域规则；规划阶段先起草 `Plan` 等我确认（`plan confirm`）再推任务。
+- 推进时按 `dashboard` 或 `search(kind="task", ready=true)` 领单，完成后写客观结论；随时可跑 `./wf ui` 在浏览器看全景和拍板。
 ```
 
-- **还没下载仓库？** 直接发给 AI 一句话让它连同 `git clone`、MCP 配置与首个工作空间一次装好：
-  <details>
-  <summary>展开：从零全自动安装提示词（复制直接发给 AI）</summary>
+**日常怎么用**：配置好之后，直接回到自己的项目里正常跟 AI 聊需求即可；想在浏览器里看全景进度、划词批注或一键确认方案，运行 `~/code-home-repo/wf ui` 打开 **WorkHub Cockpit**。
 
-  ```text
-  请帮我接入本地多 Agent 工作流中枢 WorkHub（https://github.com/isMxy0934/code-home-repo.git），我不需要了解它的内部命令，由你帮我完成安装、MCP 配置和初始化：
+<details>
+<summary>连 clone 和配 MCP 都想交给 AI 全自动搞定？（展开复制一键装机提示词）</summary>
 
-  1. 检查环境并安装：确认本机有 Git 和 Python 3.10+（记住 python3 绝对路径），将仓库克隆到 ~/code-home-repo（如已存在则跳过），运行 ./wf --help 确认可用。
-  2. 接入 MCP：按你当前所在客户端的 MCP 配置方式，先给我看拟写入的配置，经我确认后注册名为 `workhub` 的本地 stdio MCP：
-     - command: <本机 python3 绝对路径>
-     - args: ["<克隆目录绝对路径>/wf-mcp"]
-     注册后提醒我刷新 MCP 或新开会话生效。
-  3. 带我建第一个工作空间（说人话，不要抛术语）：只问我 2 个问题——
-     ① 我想先管什么（软件工程代码项目用 `coding`，学习/调研/个人事务用 `general`）？
-     ② 对应的本地目录路径在哪（如没有代码仓可直接无仓初始化）？
-     得到回答后，通过 `workhub_init`（或 `./wf init`）帮我建好第一个工作空间并自检通过。
-  4. 告诉我以后怎么用（极简 2 句）：
-     - 以后我在任意项目里跟你开工时，请先自动调用 `workhub_resolve` → `workhub_context` 接上上下文；
-     - 遵循「先确认 Plan 再开工、按 `dashboard` / `search(kind='task', ready=true)` 领单推进、完成后写客观结论」；平时我可以运行 `~/code-home-repo/wf ui` 在浏览器打开可视化驾驶舱看进度和拍板。
-  ```
-  </details>
-- **可视化驾驶舱**：配好后随时在本仓库运行 `./wf ui`（或在任意目录跑 `~/code-home-repo/wf ui`），即可在本机浏览器打开 **WorkHub Cockpit**（查看方案进度链、划词批注、确认方案与签收）。
+```text
+请帮我接入本地多 Agent 工作流中枢 WorkHub（https://github.com/isMxy0934/code-home-repo.git），我不需要了解它的内部命令，由你帮我完成安装和 MCP 配置：
+
+1. 检查环境并克隆：确认本机有 Git 和 Python 3.10+（记住 `which python3` 绝对路径），将仓库克隆到 ~/code-home-repo（如已存在则跳过），运行 ./wf --help 确认可用。
+2. 接入 MCP：按你当前客户端的配置方式先给我看拟写入的 `workhub` stdio MCP 配置（command 为本机 python3 绝对路径，args 为 ["<仓库绝对路径>/wf-mcp"]），经我确认后写入并提醒我刷新 MCP 或新开会话。
+3. 建第一个工作空间（只问 2 个问题）：① 给这个工作空间起个简短英文名，并选软件工程 `coding` 还是学习/调研/通用事务 `general`；② 对应的本地目录路径在哪（无代码仓也可无仓初始化）。确认后调用 `workhub_init` 初始化并自检通过。
+4. 最后给我一段可直接贴进项目 AGENTS.md / CLAUDE.md 或 Bot 提示词的 3 行模板：只写明 `work: <名字>`（不写死 `pack`），开工先调 `workhub_context(work="<名字>")`，并告诉我平时可运行 `~/code-home-repo/wf ui` 打开可视化驾驶舱。
+```
+
+</details>
 
 ---
 
@@ -93,7 +113,8 @@ Home Repo（WorkHub）独立于具体 AI 工具，通过极简微内核（`./wf`
 | **`general`** | 通用轻量工作空间（学习专题、预研、知识整理、非代码项目） | 零代码仓/零门禁开销（支持 `--no-repo` 或挂载普通目录 `dir`），单一阶段 `active`，仅保留跨会话 `Idea`/`Plan`/`Task`/`Issue`/`Verify`/`Retro` 记忆与客观结论结案 | [packs/general/README.md](packs/general/README.md) · [rules.md](packs/general/rules.md) |
 | **`media`** | 纯图文内容创作（公众号图文、小红书/抖音图文及通用图文，不含视频制作） | 无代码仓目录资源（`dir`）、`content`（1→N 批量选题 → 大纲/正文共创定稿与内部双路盲审 → 文定后再出图打包 `ready/` SHA-256 锁定 → 质检清单 → 受管人工签收）与 `quick` 轻量流转、支持 Work 级 `style-*` 风格萃取与按需加载、结案与对外发布授权分离 | 私有扩展包（公开仓默认随附 `coding` 与 `general`，按 `packs/coding` 或 `packs/general` 结构可自定义扩展） |
 
-### 推荐第三方开源 Skills（按 Pack 隔离安装，不入库）
+<details>
+<summary>展开：推荐第三方开源 Skills（按 Pack 隔离安装，不入库）</summary>
 
 每个 Pack 的可选外部开源 Skill 统一声明在 `packs/<pack>/vendor-skills.json`，本机安装到根目录 `.local/vendor-skills/<id>/`（`.gitignore` 已忽略、不污染全局技能目录与其他 Pack）：
 
@@ -114,44 +135,7 @@ python3 scripts/sync_vendor_skills.py --pack coding
 ./wf doctor --local
 ```
 
----
-
-## 5 分钟手动上手 / 命令行用法
-
-**前置环境**：macOS / Linux，Python 3.10+，Git（核心框架零第三方依赖，仅依赖 Python 标准库与 Git；业务验收按需接入项目工具）。
-
-### 第 1 步：下载仓库并打开 AI 工具
-
-```sh
-git clone https://github.com/isMxy0934/code-home-repo.git
-cd code-home-repo
-```
-
-在仓库**根目录**打开你常用的 AI 工具（自动读取根目录 [AGENTS.md](AGENTS.md) 与 `.agents/skills/`）。
-
-> **多目录工作区提示**：如果 AI 工具开启了目录沙箱限制，建议把需要读写的业务代码仓或素材目录一并加入工作区。
-
-### 第 2 步：在仓库内直接对话触发引导（或用 CLI 初始化）
-
-已手动克隆到本地并在仓库根目录打开 AI 后，也可直接发送下面这句话触发 [`wf-onboarding`](.agents/skills/wf-onboarding/SKILL.md) 引导技能：
-
-```text
-我是第一次使用 Home Repo，请阅读项目说明，带我完成初始化。
-先了解我的项目类型（软件研发 coding、学习/调研/轻量事项 general，或自定义领域包），帮我确认 Work（工作空间）名称、领域 Pack、本地仓库或目录路径及读写权限，再调用 ./wf init 生成配置并验证生效。
-```
-
-*（如果你习惯命令行，也可以直接跑下面 3 行：）*
-
-```sh
-# 1. 3 秒沙盒体验完整闭环（不修改本地目录）
-./wf demo
-
-# 2. 初始化软件研发工作空间（coding Pack，单仓/多仓均适用）
-./wf init acme --repo-path backend=/path/to/api --ref-path web=/path/to/web
-
-# 3. 或初始化通用轻量工作空间（general Pack，支持无仓或挂载本地目录）
-./wf init study --pack general --no-repo --dir-path notes=/path/to/notes
-```
+</details>
 
 ---
 
@@ -172,7 +156,38 @@ cd code-home-repo
 
 ---
 
-## 系统架构与职责分工
+## 进阶：手动 CLI 上手与系统架构
+
+<details>
+<summary>展开：传统手动 CLI 上手（在仓库根目录对话初始化或直接用命令行）</summary>
+
+**前置环境**：macOS / Linux，Python 3.10+，Git（核心框架零第三方依赖，仅依赖 Python 标准库与 Git；业务验收按需接入项目工具）。
+
+1. **在仓库根目录打开 AI 工具**（自动读取根目录 [AGENTS.md](AGENTS.md) 与 `.agents/skills/`；如开启目录沙箱限制，建议把需要读写的业务代码仓或素材目录一并加入工作区）。
+2. **对话触发 [`wf-onboarding`](.agents/skills/wf-onboarding/SKILL.md) 引导技能**：
+
+```text
+我是第一次使用 Home Repo，请阅读项目说明，带我完成初始化。
+先了解我的项目类型（软件研发 coding、学习/调研/轻量事项 general，或自定义领域包），帮我确认 Work（工作空间）名称、领域 Pack、本地仓库或目录路径及读写权限，再调用 ./wf init 生成配置并验证生效。
+```
+
+3. **或直接使用命令行初始化与体验**：
+
+```sh
+# 1. 3 秒沙盒体验完整闭环（不修改本地目录）
+./wf demo
+
+# 2. 初始化软件研发工作空间（coding Pack，单仓/多仓均适用）
+./wf init acme --repo-path backend=/path/to/api --ref-path web=/path/to/web
+
+# 3. 或初始化通用轻量工作空间（general Pack，支持无仓或挂载本地目录）
+./wf init study --pack general --no-repo --dir-path notes=/path/to/notes
+```
+
+</details>
+
+<details>
+<summary>展开：系统架构、目录职责与常用 CLI 速查</summary>
 
 ```mermaid
 flowchart TB
@@ -194,8 +209,6 @@ flowchart TB
 | **Work 自治层** | `work/<Work>/config/{work.json,resources.json,rules.md}` | 本机资源路径、权限模式、项目专属红线与工具路由（`work/*` 永不进公开仓） |
 | **CLI 与主存储** | `wf`、`scripts/workflow/`、`work/<Work>/{tasks,plans,...}/` | Markdown 主存储 + 自动只读降级 SQLite FTS5 索引 + 确定性门禁与自描述 `--help` |
 | **Human** | 你本人 | 掌握目标决策、方案确认、人工签收、推送/发布授权与复盘改进审批 |
-
-### 常用 CLI 速查
 
 ```sh
 # 零污染体验、可视化驾驶舱 & 环境自检
@@ -226,5 +239,7 @@ flowchart TB
 # 全量离线回归
 ./scripts/check.sh
 ```
+
+</details>
 
 完整 CLI 契约、门禁细则与离线回测说明见 [docs/workflow.md](docs/workflow.md)。受管工作数据统一经 `./wf` 读写，当前运行边界为 `local-unenforced`；讨论方案、创建任务、通过检查或完成签收均不自动授予修改、提交、推送、发布或清理权限。

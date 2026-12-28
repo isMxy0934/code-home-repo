@@ -19,8 +19,8 @@ description: "首次接入与初始化引导：通过自然语言对话帮新用
    - 运行 `./wf doctor` 与 `./wf work list`，确认 Python 3.10+（记住 `python3` 绝对路径）、SQLite/FTS5、Git 可用，以及当前已存在的 Work 与对应 `pack`。
    - 若用户只想先无风险看效果、暂未准备接入真实项目，直接运行 `./wf demo`（临时沙盒零污染演示）并用 3～5 句话总结演示跑出的闭环效果。
 
-2. **可选：协助配置 `workhub` 本地 stdio MCP（推荐）**
-   - 若用户希望后续直接回到各自业务项目或学习目录开工而无需切回本仓库，按其所用 AI 客户端的 MCP 配置格式展示拟写入内容：服务名 `workhub`，`command` 为本机 `python3` 绝对路径，`args` 为 `["<本仓库绝对路径>/wf-mcp"]`。
+2. **可选：协助配置 `workhub` 本地 stdio MCP（推荐，一次配置所有项目共用）**
+   - 若用户希望后续直接回到各自业务项目或 Bot 中开工而无需切回本仓库，按其所用 AI 客户端展示拟写入配置：Codex 可用 `codex mcp add workhub -- "$(which python3)" "<仓库绝对路径>/wf-mcp"`，Antigravity / Claude / Cursor 写入 JSON（服务名 `workhub`，`command` 为本机 `python3` 绝对路径，`args` 为 `["<仓库绝对路径>/wf-mcp"]`）。
    - 经用户确认后再写入配置，并提醒刷新 MCP 或新开会话生效。
 
 3. **用自然语言了解目标并确定 Work 名称与 Pack**
@@ -43,4 +43,4 @@ description: "首次接入与初始化引导：通过自然语言对话帮新用
    - 按所选 Pack 给出 2 个立即可发出的下一步建议：
      - **`coding`**：① 只读梳理「帮我梳理这个空间下各仓库的职责与调用关系，暂不改代码」；② 小改动首试「帮我修一个具体小 Bug：先确认 Plan，再建工作树开发、盲审并验收」。
      - **`general`**：① 灵感/专题起步「帮我记录几个想法并起草一份学习或调研 Plan」；② 轻量任务「帮我建一个调研 Task，梳理出结论后按客观结论结案」。
-   - 提示日常只需用自然语言继续对话（通过 `workhub_resolve` → `workhub_context` 自动接续进度），无需背诵 `./wf` 命令。
+   - 若后续从外部项目或 Bot 接入，提示用户只需在目标项目的 `AGENTS.md` / `CLAUDE.md` 或 Bot 提示词中写明 **`work: <name>`**（不写死 `pack`，以 `work.json` 为单一事实源），每次开工调用 `workhub_context(work="<name>")` 即可接续进度，无需背诵 `./wf` 命令。
