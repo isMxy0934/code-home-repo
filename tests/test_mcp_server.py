@@ -1290,6 +1290,147 @@ class LocalMcpServerTests(unittest.TestCase):
         self.assertFalse(err, done)
         self.assertEqual(done["result"]["status"], "done")
 
+    def test_resource_add_via_mcp_guards_and_review_isolation(self):
+        """MCP 端到端回归：workhub_record_write(kind='resource', action='add') 覆盖 dry_run、reference/active、幂等、参数校验、防提权与 review 隔离。"""
+        server = build_server(root=self.root, profile="default")
+        review_server = build_server(root=self.root, profile="review")
+
+        def call(srv, name, arguments):
+            reply = srv.handle_message({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": name, "arguments": arguments},
+            })
+            return self._tool_payload(reply)
+
+        # 1. Schema 与授权敏感提示核验
+        tools = {
+            t["name"]: t
+            for t in server.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
+        }
+        wspec = tools["workhub_record_write"]
+        wprops = wspec["inputSchema"]["properties"]
+        self.assertIn("add", wprops["action"]["enum"])
+        self.assertIn("dir_path", wprops)
+        self.assertIn("授权敏感", wspec["description"])
+        self.assertIn("reference", wspec["description"])
+        self.assertIn("active", wspec["description"])
+        self.assertIn("确认", wprops["dir_path"]["description"])
+        self.assertIn("确认", wprops["mode"]["description"])
+
+        review_tools = {
+            t["name"]
+            for t in review_server.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
+        }
+        self.assertNotIn("workhub_record_write", review_tools)
+
+        # 2. 初始化一般 Work 并准备目录
+        ref_parent = self.base / "mcp-ref-tree"
+        ref_dir = ref_parent / "docs"
+        ref_child = ref_dir / "nested"
+        ref_child.mkdir(parents=True)
+        act_dir = self.base / "mcp-active-out"
+        act_dir.mkdir()
+
+        target_work = "mcp-res-add"
+        if (ROOT / "packs/general/workflow.json").is_file():
+            inited, err = call(server, "workhub_init", {"work": target_work, "pack": "general", "no_repo": True})
+            self.assertFalse(err, inited)
+        else:
+            repo_dir = self.base / "mcp-res-repo"
+            repo_dir.mkdir()
+            self._wf("init", target_work, "--pack", "coding", "--ref-path", f"api={repo_dir}")
+
+        # 3. dry_run 预览（不写盘）
+        dry, err = call(server, "workhub_record_write", {
+            "work": target_work, "kind": "resource", "action": "add",
+            "dir_path": f"refdocs={ref_dir}", "mode": "reference", "rev": 1, "dry_run": True,
+        })
+        self.assertFalse(err, dry)
+        self.assertTrue(dry["dry_run"])
+        self.assertEqual(dry["result"]["rev"], 2)
+        self.assertEqual(dry["result"]["resource"]["mode"], "reference")
+        wmeta = json.loads((self.root / f"work/{target_work}/config/work.json").read_text(encoding="utf-8"))
+        self.assertEqual(wmeta["rev"], 1)
+
+        # 4. 正式追加 reference 目录 + 幂等键重放
+        added_ref, err = call(server, "workhub_record_write", {
+            "work": target_work, "kind": "resource", "action": "add",
+            "dir_path": f"refdocs={ref_dir}", "mode": "reference", "rev": 1, "key": "mcp-add-ref-1",
+        })
+        self.assertFalse(err, added_ref)
+        self.assertEqual(added_ref["result"]["rev"], 2)
+        self.assertFalse(added_ref["result"]["replayed"])
+
+        replayed, err = call(server, "workhub_record_write", {
+            "work": target_work, "kind": "resource", "action": "add",
+            "dir_path": f"refdocs={ref_dir}", "mode": "reference", "rev": 1, "key": "mcp-add-ref-1",
+        })
+        self.assertFalse(err, replayed)
+        self.assertTrue(replayed["result"]["replayed"])
+        self.assertEqual(replayed["result"]["rev"], 2)
+
+        # 5. 正式追加 active 目录，context 可见且 output_dirs 同步暴露
+        added_act, err = call(server, "workhub_record_write", {
+            "work": target_work, "kind": "resource", "action": "add",
+            "dir_path": f"outputs={act_dir}", "mode": "active", "rev": 2,
+        })
+        self.assertFalse(err, added_act)
+        self.assertEqual(added_act["result"]["rev"], 3)
+        ctx, err = call(server, "workhub_context", {"work": target_work})
+        self.assertFalse(err, ctx)
+        res_by_alias = {r["alias"]: r for r in ctx["result"]["resources"]}
+        self.assertEqual(res_by_alias["refdocs"]["mode"], "reference")
+        self.assertEqual(res_by_alias["outputs"]["mode"], "active")
+        self.assertTrue(any(d["alias"] == "outputs" for d in ctx["result"].get("output_dirs", [])))
+
+        # 6. 参数校验失败（缺 mode / 非法 mode / 缺 dir_path / 缺 rev / 多余字段）
+        for bad_args in (
+            {"work": target_work, "kind": "resource", "action": "add", "dir_path": f"x={act_dir}", "rev": 3},
+            {"work": target_work, "kind": "resource", "action": "add", "dir_path": f"x={act_dir}", "mode": "write", "rev": 3},
+            {"work": target_work, "kind": "resource", "action": "add", "mode": "reference", "rev": 3},
+            {"work": target_work, "kind": "resource", "action": "add", "dir_path": f"x={act_dir}", "mode": "reference"},
+            {"work": target_work, "kind": "resource", "action": "add", "dir_path": f"x={act_dir}", "mode": "reference", "rev": 3, "title": "extra"},
+        ):
+            bad_res, is_err = call(server, "workhub_record_write", bad_args)
+            self.assertTrue(is_err, bad_args)
+            self.assertEqual(bad_res["error"]["code"], "INVALID_INPUT", (bad_args, bad_res))
+
+        # 7. 防提权拦截（reference 子目录与父目录以 active 追加全部 FORBIDDEN）
+        for esc_path in (ref_dir, ref_child, ref_parent):
+            esc, is_err = call(server, "workhub_record_write", {
+                "work": target_work, "kind": "resource", "action": "add",
+                "dir_path": f"esc={esc_path}", "mode": "active", "rev": 3,
+            })
+            self.assertTrue(is_err, (esc_path, esc))
+            self.assertEqual(esc["error"]["code"], "FORBIDDEN", (esc_path, esc))
+
+        # 8. review profile 物理禁用写工具（协议层直接拒绝 -32602，服务层直调亦返回 FORBIDDEN）
+        from workflow.mcp_tools import HomeWorkflowService
+        rpc_blocked = review_server.handle_message({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": {
+                "name": "workhub_record_write",
+                "arguments": {
+                    "work": target_work, "kind": "resource", "action": "add",
+                    "dir_path": f"ok={self.unregistered_dir}", "mode": "reference", "rev": 3,
+                },
+            },
+        })
+        self.assertEqual(rpc_blocked["error"]["code"], -32602)
+        svc_blocked = HomeWorkflowService(root=self.root, profile="review").dispatch(
+            "workhub_record_write",
+            {
+                "work": target_work, "kind": "resource", "action": "add",
+                "dir_path": f"ok={self.unregistered_dir}", "mode": "reference", "rev": 3,
+            },
+        )
+        self.assertFalse(svc_blocked["ok"])
+        self.assertEqual(svc_blocked["error"]["code"], "FORBIDDEN")
+
     def test_clean_subprocess_env_preserves_remote_git_auth_and_strips_secrets(self):
         from unittest.mock import patch
         from workflow.mcp_tools import _clean_subprocess_env

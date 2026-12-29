@@ -120,6 +120,12 @@ def parser(tree_flags=()):
     q.add_argument("key")
     q.add_argument("--rev", required=True, type=int)
     q.add_argument("--dry-run", action="store_true")
+    q = command(res_g, "add", "向已有 Work 追加本地普通目录资源（kind=dir）", write=True)
+    q.add_argument("--dir-path", required=True, metavar="[ALIAS=]PATH",
+                   help="待挂载的本地目录绝对路径（支持 ALIAS=/abs/path 或 /abs/path）")
+    q.add_argument("--mode", required=True, choices=["reference", "active"],
+                   help="读写权限模式（必填：reference 只读 / active 可写，不设默认值）")
+    q.add_argument("--rev", required=True, type=int, help="当前 Work 修订号")
     env = group("env", "[coding] 环境说明与本地服务/测试操作")
     command(env, "list", "列出环境能力")
     q = command(env, "show", "查看 guide 或指定仓库的 logs、功能验证地图")
@@ -655,10 +661,10 @@ def execute(args, data, response, ws, probe_state=None, live_artifacts=None):
         if action == "list":
             for bname, berr in sorted(ws.broken.items()):
                 response["warnings"].append(f"跳过异常 Work {bname}：{berr}")
-            return [dict(w, pack=w.get("pack") or "coding") for w in ws.works.values()]
+            return [dict(without_private(w), pack=w.get("pack") or "coding") for w in ws.works.values()]
         if action == "create":
             response["work"] = args.name
-            return ws.change(args)
+            return without_private(ws.change(args))
     work = ws.select(args)
     response["work"] = work["name"]
     repos = ws.repos(work)
@@ -666,7 +672,7 @@ def execute(args, data, response, ws, probe_state=None, live_artifacts=None):
         if action == "rules":
             return ws.rules(work)
         if action == "show":
-            out = dict(work, pack=work.get("pack") or "coding", repo_details=repos)
+            out = dict(without_private(work), pack=work.get("pack") or "coding", repo_details=repos)
             all_res = ws.resources(work)
             if any(r.get("kind", "git") != "git" for r in all_res):
                 out["resources"] = all_res
@@ -692,15 +698,17 @@ def execute(args, data, response, ws, probe_state=None, live_artifacts=None):
                 pending = [t["id"] for t in store.find("task") if t["status"] not in CLOSED]
                 require(not pending, "Work 有未完成任务。", "INCOMPLETE", pending=pending)
         if action in ("archive", "restore"):
-            return ws.change(args, work)
-        return dict(work, pack=work.get("pack") or "coding")
+            return without_private(ws.change(args, work))
+        return dict(without_private(work), pack=work.get("pack") or "coding")
     if kind == "repo":
         if action == "register":
-            return ws.change(args, work)
+            return without_private(ws.change(args, work))
         return repos if action == "list" else ws.repo(args.key, work)
     if kind == "resource":
         if action == "register":
-            return ws.change(args, work)
+            return without_private(ws.change(args, work))
+        if action == "add":
+            return ws.add_dir_resource(args, work)
         if action == "list":
             return ws.resources(work, kind=getattr(args, "kind", None))
         return ws.resource(args.key, work)

@@ -1,11 +1,18 @@
 """工作空间独立仓库清单与项目规则，选择仅在本次调用或当前进程环境中有效。"""
+import fcntl
 import hashlib
 import json
 import os
 import re
+import sys
+from contextlib import contextmanager
 from pathlib import Path
 
-from .core import FOLDERS, ROOT, Error, expected, publish, read, require, safe, slug, now
+from .core import FOLDERS, ROOT, Error, digest, expected, publish, read, require, safe, slug, now, text
+
+MAX_WORK_REQUESTS = 64
+_F_GETPATH = getattr(fcntl, "F_GETPATH", 50)
+_DARWIN_DATA_VOLUME = Path("/System/Volumes/Data")
 
 
 def _absolute(value):
@@ -52,6 +59,180 @@ def _resolve_safe(value):
         return Path(value).resolve()
     except (OSError, RuntimeError, ValueError):
         return None
+
+
+@contextmanager
+def _work_locked(work_dir):
+    checked = safe(work_dir)
+    require(checked.is_dir(), f"Work 目录不存在：{work_dir.name}。", "NOT_FOUND")
+    fd = os.open(checked, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield checked
+    finally:
+        os.close(fd)
+
+
+def _canonical_dir(path):
+    """返回目录的规范真实路径：在 macOS 上经 F_GETPATH 还原 APFS 真实大小写、Unicode 形态并折叠 firmlink。"""
+    p = Path(path)
+    if sys.platform == "darwin":
+        fd = None
+        try:
+            fd = os.open(p, os.O_RDONLY)
+            raw = fcntl.fcntl(fd, _F_GETPATH, bytes(1024))
+            text_path = raw.split(b"\x00", 1)[0].decode("utf-8", "surrogateescape")
+            if text_path:
+                cand = Path(text_path)
+                if cand != _DARWIN_DATA_VOLUME and cand.is_relative_to(_DARWIN_DATA_VOLUME):
+                    folded = Path("/") / cand.relative_to(_DARWIN_DATA_VOLUME)
+                    try:
+                        if os.path.samefile(folded, cand):
+                            cand = folded
+                    except OSError:
+                        pass
+                try:
+                    if os.path.samefile(cand, p):
+                        return cand
+                except OSError:
+                    pass
+        except OSError:
+            pass
+        finally:
+            if fd is not None:
+                os.close(fd)
+    return p
+
+
+def _inode_chain(path):
+    """返回已存在路径从自身到根的 (st_dev, st_ino) 链。"""
+    chain, seen = [], set()
+    cur = path
+    while True:
+        try:
+            st = os.stat(cur)
+        except OSError:
+            break
+        key = (st.st_dev, st.st_ino)
+        if key in seen:
+            break
+        seen.add(key)
+        chain.append(key)
+        parent = cur.parent
+        if parent == cur:
+            break
+        cur = parent
+    return chain
+
+
+def _dir_relation(candidate, target):
+    """判定两目录关系：'same' | 'child'（candidate 在 target 内）| 'parent'（candidate 包含 target）| None。"""
+    cand = _canonical_dir(Path(candidate))
+    targ = _canonical_dir(Path(target))
+    if cand == targ:
+        return "same"
+    if cand.is_relative_to(targ):
+        return "child"
+    if targ.is_relative_to(cand):
+        return "parent"
+
+    try:
+        if os.path.samefile(cand, targ):
+            return "same"
+    except OSError:
+        pass
+
+    try:
+        cand_st = os.stat(cand)
+        cand_key = (cand_st.st_dev, cand_st.st_ino)
+    except OSError:
+        cand_key = None
+    try:
+        targ_st = os.stat(targ)
+        targ_key = (targ_st.st_dev, targ_st.st_ino)
+    except OSError:
+        targ_key = None
+    if cand_key is not None and targ_key is not None:
+        if cand_key == targ_key:
+            return "same"
+        if targ_key in _inode_chain(cand)[1:]:
+            return "child"
+        if cand_key in _inode_chain(targ)[1:]:
+            return "parent"
+
+    if sys.platform == "darwin" and (cand == _DARWIN_DATA_VOLUME or _DARWIN_DATA_VOLUME.is_relative_to(cand)):
+        if targ.is_absolute():
+            probe = targ
+            while True:
+                data_mapped = _DARWIN_DATA_VOLUME / probe.relative_to(probe.anchor)
+                try:
+                    if os.path.samefile(data_mapped, probe):
+                        return "parent"
+                except OSError:
+                    pass
+                if probe.parent == probe:
+                    break
+                probe = probe.parent
+    return None
+
+
+def _next_work_resources(work_doc, alias, *, preserve_entries=None):
+    """计算追加非 git 资源别名后的 work.json['resources']；仅当显式传入 preserve_entries 时保留旧版隐式可见目录。"""
+    existing = work_doc.get("resources")
+    if existing is not None:
+        return list(existing) if alias in existing else [*existing, alias]
+    if preserve_entries:
+        implicit_dirs = [
+            e["alias"] for e in preserve_entries
+            if isinstance(e, dict) and e.get("kind", "git") != "git" and e.get("alias")
+        ]
+        return list(dict.fromkeys([*implicit_dirs, alias]))
+    return [alias]
+
+
+def _validate_real_dir(path_str):
+    """校验目录路径：非空绝对路径、无 '..'、目标目录及其路径链均无软链接，并返回磁盘规范真实路径。"""
+    raw_str = text(path_str, 1024)
+    raw_path = Path(raw_str)
+    require(raw_path.is_absolute(), f"目录资源路径必须是绝对路径：{raw_str}。")
+    require(".." not in raw_path.parts, f"目录资源路径不得包含 '..' 路径段：{raw_str}。", "UNSAFE_PATH")
+    check_path = raw_path
+    # macOS 根目录下 /tmp、/var、/etc 为操作系统级符号链接（指向 private/*）；
+    # 仅允许规范化该 OS 级根前缀，目标目录本身及其余所有路径段一律严禁软链接。
+    if sys.platform == "darwin" and len(raw_path.parts) >= 3 and raw_path.parts[0] == "/":
+        top = raw_path.parts[1]
+        if top.lower() in ("tmp", "var", "etc"):
+            top_p = Path("/") / top
+            try:
+                if top_p.is_symlink() and os.readlink(top_p) == f"private/{top.lower()}":
+                    check_path = Path("/private", top.lower(), *raw_path.parts[2:])
+            except OSError:
+                pass
+    cur = Path(check_path.anchor)
+    for part in check_path.parts[1:]:
+        cur = cur / part
+        if cur.is_symlink():
+            raise Error("UNSAFE_PATH", f"目标目录或其路径链包含软链接：{raw_str}。")
+        if not cur.exists():
+            raise Error("NOT_FOUND", f"目标目录不存在：{raw_str}。")
+    require(check_path.is_dir(), f"目标路径不是目录：{raw_str}。")
+    try:
+        resolved = check_path.resolve(strict=True)
+    except OSError as exc:
+        raise Error("UNAVAILABLE", f"目标目录无法解析：{raw_str}（{exc}）。") from None
+    require(resolved == check_path, f"目标目录路径与真实路径不一致或包含软链接：{raw_str}。", "UNSAFE_PATH")
+    return _canonical_dir(resolved)
+
+
+def _parse_add_dir_spec(stripped_dir_path):
+    if "=" in stripped_dir_path and not stripped_dir_path.startswith("/"):
+        explicit_alias, _, path_str = stripped_dir_path.partition("=")
+        explicit_alias = explicit_alias.strip()
+        require(bool(_identifier(explicit_alias)), f"无效的资源别名：{explicit_alias}。")
+    else:
+        explicit_alias, path_str = None, stripped_dir_path
+    resolved_dir = _validate_real_dir(path_str)
+    return explicit_alias, resolved_dir
 
 
 def _matches_repo(cwd, manifest, repos):
@@ -421,18 +602,242 @@ class Workspace:
                     work = dict(work, repos=work["repos"] + [alias])
                 else:
                     existing = work.get("resources")
-                    if existing is None:
-                        work = dict(work, resources=[alias])
-                    else:
-                        if alias in existing:
-                            return work
-                        work = dict(work, resources=existing + [alias])
+                    if existing is not None and alias in existing:
+                        return work
+                    # resource register 必须遵守单条显式授权契约（不静默批量授权清单内其他未登记目录）。
+                    work = dict(work, resources=_next_work_resources(work, alias))
             else:
                 work = dict(work, status="archived" if args.action == "archive" else "active")
             work.update(rev=work["rev"] + 1, updated=now())
         if not args.dry_run:
             publish(path, json.dumps(work, ensure_ascii=False, indent=2) + "\n", before)
         return work
+
+    def add_dir_resource(self, args, work):
+        """在目标 Work 排他锁内追加本地普通目录资源（kind='dir'），含防提权、双清单兼容与双写回滚。"""
+        work_name = slug(work["name"])
+        raw_dir_path = text(getattr(args, "dir_path", None), 1024)
+        mode = getattr(args, "mode", None)
+        rev = getattr(args, "rev", None)
+        raw_key = getattr(args, "key", None)
+        dry_run = bool(getattr(args, "dry_run", False))
+
+        require(mode in ("reference", "active"), "必须显式指定 --mode（reference 或 active）。")
+        require(type(rev) is int, "--rev 必须是整数。")
+        key_hash = digest(text(raw_key, 128)) if raw_key is not None else None
+        fp = digest({
+            "op": "resource_add",
+            "work": work_name,
+            "dir_path": raw_dir_path,
+            "mode": mode,
+            "rev": rev,
+        })
+
+        with _work_locked(ROOT / "work" / work_name) as work_dir:
+            work_path = safe(work_dir / "config/work.json")
+            work_before = read(work_path)
+            try:
+                latest_work = json.loads(work_before)
+            except ValueError as exc:
+                raise Error("INVALID_DATA", f"Work {work_name} 配置 JSON 无效：{exc}") from None
+            require(isinstance(latest_work, dict) and latest_work.get("name") == work_name
+                    and latest_work.get("schema") == 1 and type(latest_work.get("rev")) is int,
+                    "Work 清单无效。", "INVALID_DATA")
+            require(latest_work.get("status") == "active", "已归档的 Work 只读。", "READ_ONLY")
+
+            res_path = safe(work_dir / "config/resources.json")
+            repo_path = safe(work_dir / "config/repos.json")
+            if res_path.is_file():
+                manifest_path, manifest_existed = res_path, True
+            elif repo_path.is_file():
+                manifest_path, manifest_existed = repo_path, True
+            else:
+                manifest_path, manifest_existed = res_path, False
+            manifest_rel = str(manifest_path.relative_to(ROOT))
+            manifest_before = read(manifest_path) if manifest_existed else None
+            if manifest_existed:
+                try:
+                    manifest = json.loads(manifest_before)
+                except ValueError as exc:
+                    raise Error("INVALID_DATA", f"Work {work_name} 清单 JSON 无效：{exc}") from None
+                catalog_index(manifest)
+                existing_entries = list(_manifest_entries(manifest) or [])
+            else:
+                manifest = None
+                existing_entries = []
+
+            raw_reqs = latest_work.get("_requests")
+            require(raw_reqs is None or isinstance(raw_reqs, dict), "Work 请求记录索引格式无效。", "INVALID_DATA")
+            reqs = dict(raw_reqs or {})
+            if key_hash and key_hash in reqs:
+                rec = reqs[key_hash]
+                require(isinstance(rec, dict) and isinstance(rec.get("hash"), str),
+                        "Work 请求记录索引格式无效。", "INVALID_DATA")
+                require(rec["hash"] == fp, "幂等键已经用于不同的请求。", "CONFLICT")
+                replayed_alias = rec.get("alias")
+                replayed_manifest = rec.get("manifest") or manifest_rel
+                replayed_entry = next(
+                    (dict(e, kind=e.get("kind", "git")) for e in existing_entries if e.get("alias") == replayed_alias),
+                    None,
+                )
+                return {
+                    "work": work_name,
+                    "rev": latest_work["rev"],
+                    "manifest": replayed_manifest,
+                    "resource": replayed_entry,
+                    "resources": list(latest_work.get("resources") or []),
+                    "replayed": True,
+                }
+
+            expected(latest_work["rev"], rev)
+
+            explicit_alias, resolved_dir = _parse_add_dir_spec(raw_dir_path)
+            require(
+                _dir_relation(resolved_dir, ROOT.resolve()) is None,
+                "严禁挂载 Home Repo 根目录、其祖先目录或其内部任意路径。",
+                "FORBIDDEN",
+            )
+
+            used_keys = set(latest_work.get("repos") or ()) | set(latest_work.get("resources") or ())
+            for ex in existing_entries:
+                if isinstance(ex, dict):
+                    if ex.get("alias"):
+                        used_keys.add(ex["alias"])
+                    if ex.get("name"):
+                        used_keys.add(ex["name"])
+
+            dir_name = resolved_dir.name
+            if explicit_alias is not None:
+                alias = explicit_alias
+            else:
+                require(bool(_identifier(dir_name)),
+                        f"目录名不是合法的资源标识：{dir_name}；请通过 ALIAS=PATH 指定合法别名。")
+                alias = re.sub(r"[^a-zA-Z0-9._-]+", "-", dir_name).lower()
+                require(bool(_identifier(alias)),
+                        f"无法从目录名生成合法别名：{dir_name}；请通过 ALIAS=PATH 指定合法别名。")
+            require(alias not in used_keys,
+                    f"资源别名或名称已存在：{alias}；不同路径同名目录请通过 ALIAS=PATH 指定唯一别名。", "CONFLICT")
+            name = dir_name if (_identifier(dir_name) and dir_name not in used_keys) else alias
+
+            for ex in existing_entries:
+                ex_path = _resolve_safe(ex.get("path"))
+                if ex_path is None:
+                    continue
+                rel = _dir_relation(resolved_dir, ex_path)
+                if rel is None:
+                    continue
+                ex_mode = ex.get("mode")
+                ex_kind = ex.get("kind", "git")
+                ex_alias = ex.get("alias") or ex.get("name") or "?"
+                if mode == "active" and ex_mode == "reference":
+                    raise Error(
+                        "FORBIDDEN",
+                        f"禁止提权：目标目录与已有只读资源 {ex_alias}（{ex_path}）存在路径重叠，不能以 active 模式挂载。",
+                    )
+                if rel == "same":
+                    raise Error("CONFLICT", f"目标目录路径已挂载为资源 {ex_alias}：{resolved_dir}。")
+                if ex_kind == "git":
+                    raise Error(
+                        "CONFLICT",
+                        f"目标目录与已有代码仓库 {ex_alias}（{ex_path}）存在父子路径重叠，存在权限与工作树歧义。",
+                    )
+                if ex_mode == "active" or mode == "active":
+                    raise Error(
+                        "CONFLICT",
+                        f"目标目录与已有可写目录资源 {ex_alias}（{ex_path}）存在父子路径重叠，存在权限边界歧义。",
+                    )
+
+            wt_base = _resolve_safe(manifest.get("worktreeBaseDir")) if isinstance(manifest, dict) else None
+            if wt_base is not None and _dir_relation(resolved_dir, wt_base) is not None:
+                raise Error("CONFLICT", f"目标目录与工作树目录（{wt_base}）存在路径重叠，不能挂载为普通目录资源。")
+
+            new_entry = {
+                "alias": alias,
+                "name": name,
+                "kind": "dir",
+                "mode": mode,
+                "path": str(resolved_dir),
+            }
+            if manifest_existed:
+                list_key = "resources" if "resources" in manifest else "repos"
+                updated_manifest = dict(manifest, **{list_key: [*manifest[list_key], new_entry]})
+            else:
+                updated_manifest = {
+                    "baseDir": str(resolved_dir.parent),
+                    "resources": [new_entry],
+                }
+            updated_catalog = catalog_index(updated_manifest)
+
+            next_resources = _next_work_resources(latest_work, alias, preserve_entries=existing_entries)
+            updated_work = dict(
+                latest_work,
+                resources=next_resources,
+                rev=latest_work["rev"] + 1,
+                updated=now(),
+            )
+            if key_hash:
+                reqs[key_hash] = {"hash": fp, "alias": alias, "manifest": manifest_rel}
+                while len(reqs) > MAX_WORK_REQUESTS:
+                    del reqs[next(iter(reqs))]
+                updated_work["_requests"] = reqs
+
+            out = {
+                "work": work_name,
+                "rev": updated_work["rev"],
+                "previous_rev": latest_work["rev"],
+                "manifest": manifest_rel,
+                "manifest_created": not manifest_existed,
+                "resource": new_entry,
+                "resources": next_resources,
+                "replayed": False,
+            }
+            if dry_run:
+                return out
+
+            manifest_after = json.dumps(updated_manifest, ensure_ascii=False, indent=2) + "\n"
+            work_after = json.dumps(updated_work, ensure_ascii=False, indent=2) + "\n"
+            publish(manifest_path, manifest_after, manifest_before)
+            try:
+                publish(work_path, work_after, work_before)
+            except Exception as write_exc:
+                try:
+                    if manifest_existed:
+                        publish(manifest_path, manifest_before, manifest_after)
+                    else:
+                        safe(manifest_path).unlink(missing_ok=True)
+                        dir_fd = os.open(manifest_path.parent, os.O_RDONLY | os.O_DIRECTORY)
+                        try:
+                            os.fsync(dir_fd)
+                        finally:
+                            os.close(dir_fd)
+                except Exception as rb_exc:
+                    missing_aliases = [a for a in next_resources if a not in (latest_work.get("resources") or ())]
+                    recovery_cmd = " && ".join(
+                        f"./wf --work {work_name} resource register {a} --rev {latest_work['rev'] + i}"
+                        for i, a in enumerate(missing_aliases or [alias])
+                    )
+                    raise Error(
+                        "UNAVAILABLE",
+                        f"写入 work.json 失败（{write_exc}），且回滚清单 {manifest_rel} 也失败（{rb_exc}）；"
+                        f"清单已写入新条目 {alias}，请核对清单后执行 {recovery_cmd} 恢复同步。",
+                        manifest=manifest_rel,
+                        alias=alias,
+                        current_rev=latest_work["rev"],
+                        rollback_failed=True,
+                        recovery_cmd=recovery_cmd,
+                    ) from None
+                if isinstance(write_exc, Error):
+                    raise write_exc
+                raise Error(
+                    "UNAVAILABLE",
+                    f"写入 work.json 失败，已自动回滚清单 {manifest_rel}：{write_exc}",
+                    manifest=manifest_rel,
+                    rolled_back=True,
+                ) from None
+            self.manifests[work_name] = updated_manifest
+            self.catalogs[work_name] = updated_catalog
+            self.works[work_name] = updated_work
+            return out
 
     def env(self, args, work):
         if args.action == "list":

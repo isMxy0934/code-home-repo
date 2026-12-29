@@ -1120,7 +1120,7 @@ class HomeWorkflowService:
              "depends_on", "task_type", "acceptance", "env", "candidate", "branch", "suites", "cases", "samples",
              "summary", "observation", "window", "reason", "key", "dry_run", "level", "risks", "prs", "priority",
              "fingerprint", "note", "status", "external_fix", "verifies", "rules", "tags", "suite_name", "plan_id",
-             "tokens", "outcome", "mode", "resource_key"},
+             "tokens", "outcome", "mode", "resource_key", "dir_path"},
             required=("kind", "action"),
         )
         ws = self._workspace()
@@ -1416,12 +1416,27 @@ class HomeWorkflowService:
                 raise Error("INVALID_INPUT", "retro 写操作仅支持 reviewed 或 run-log。")
 
         elif kind == "resource":
-            supports_idem = False
-            if action != "register":
-                raise Error("INVALID_INPUT", "resource 写操作仅支持 register。")
-            rkey = _cli_token(args, "resource_key", required=True)
-            rev = _int_arg(args, "rev", required=True)
-            argv.extend(["resource", "register", rkey, "--rev", str(rev)])
+            if action == "register":
+                supports_idem = False
+                rkey = _cli_token(args, "resource_key", required=True)
+                rev = _int_arg(args, "rev", required=True)
+                argv.extend(["resource", "register", rkey, "--rev", str(rev)])
+            elif action == "add":
+                _check_keys(
+                    args,
+                    {"work", "cwd", "kind", "action", "dir_path", "mode", "rev", "key", "dry_run"},
+                    required=("kind", "action", "dir_path", "mode", "rev"),
+                )
+                dir_path = _str_arg(args, "dir_path", required=True, max_len=1024)
+                if dir_path.startswith("-"):
+                    raise Error("INVALID_INPUT", "参数 dir_path 不允许以 '-' 开头。")
+                res_mode = _str_arg(args, "mode", required=True, max_len=32)
+                if res_mode not in ("reference", "active"):
+                    raise Error("INVALID_INPUT", "resource add 的 mode 仅允许 'reference' 或 'active'。")
+                rev = _int_arg(args, "rev", required=True)
+                argv.extend(["resource", "add", "--dir-path", dir_path, "--mode", res_mode, "--rev", str(rev)])
+            else:
+                raise Error("INVALID_INPUT", "resource 写操作仅支持 register 或 add。")
 
         else:
             raise Error("INVALID_INPUT", "kind 仅支持 idea、plan、task、issue、case、feedback、verify、retro 或 resource。")
@@ -1688,7 +1703,7 @@ def _default_tool_specs(*, default_work=None, pack_filter=None, available_packs=
     write_kinds = ["idea", "plan", "task", "case", "feedback", "verify", "retro", "resource"]
     if coding_enabled:
         write_kinds.insert(3, "issue")
-    write_actions = ["create", "revise", "confirm", "archive", "promote", "publish", "retire", "suite", "record", "reviewed", "run-log", "register"]
+    write_actions = ["create", "revise", "confirm", "archive", "promote", "publish", "retire", "suite", "record", "reviewed", "run-log", "register", "add"]
     if coding_enabled:
         write_actions.extend(["observe", "update", "decide"])
     write_props = {
@@ -1697,7 +1712,7 @@ def _default_tool_specs(*, default_work=None, pack_filter=None, available_packs=
         "work": {"type": "string", "description": work_desc},
         "cwd": {"type": "string", "description": "当前项目绝对路径（与 work 二选一）。"},
         "id": {"type": "string", "description": "修订/确认/归档必填记录 ID；verify record 非 observation 模式必填 task ID（observation=true 时省略）。"},
-        "rev": {"type": "integer", "minimum": 1, "description": "修订/确认/归档/register 必填当前修订号。"},
+        "rev": {"type": "integer", "minimum": 1, "description": "修订/确认/归档/register/resource add 必填当前修订号。"},
         "title": {"type": "string", "description": "create / record 必填标题。"},
         "body": {"type": "string", "description": "正文内容（JSON 直传，无 shell 转义风险）。"},
         "section": {"type": "string", "description": "plan revise 可选二级标题章节。"},
@@ -1730,8 +1745,21 @@ def _default_tool_specs(*, default_work=None, pack_filter=None, available_packs=
         "reason": {"type": "string", "description": "archive/retire/decide/run-log 必填原因。"},
         "tokens": {"type": "array", "items": {"type": "string"}, "description": "retro reviewed 必填审阅凭据列表。"},
         "outcome": {"type": "string", "enum": ["merged", "stopped", "rejected"], "description": "retro run-log 必填终态。"},
-        "mode": {"type": "string", "description": "retro run-log 可选模式。"},
+        "mode": {
+            "type": "string",
+            "description": (
+                "retro run-log 可选模式；resource add 必填读写权限模式（仅允许 'reference' 只读或 'active' 可写，不设默认值）——"
+                "属于授权敏感参数，调用前必须先向用户确认，严禁未经用户明确同意自行扩大目录权限。"
+            ),
+        },
         "resource_key": {"type": "string", "description": "resource register 必填资源别名或名称。"},
+        "dir_path": {
+            "type": "string",
+            "description": (
+                "resource add 必填：待向已有 Work 追加的普通目录（kind='dir'）绝对路径（支持 ALIAS=/abs/path 或 /abs/path）。"
+                "仅支持已存在的真实目录；属于授权敏感操作，调用前必须先向用户确认目录绝对路径与读写模式（reference / active）。"
+            ),
+        },
         "key": {"type": "string", "description": "可选幂等请求键（重复重试复用）。"},
         "dry_run": {"type": "boolean", "description": "仅预览校验，不写盘。"},
     }
@@ -1854,6 +1882,8 @@ def _default_tool_specs(*, default_work=None, pack_filter=None, available_packs=
             "description": (
                 "受控写入 WorkHub 受管记录（idea/plan/task/issue/case/suite/feedback/verify/retro/resource）。"
                 "正文通过 body JSON 字段直传，无需 shell 转义；修改/确认必须显式传当前 rev，且遵守人工授权红线。"
+                "其中 kind='resource', action='add' 仅支持向已有 Work 追加普通目录（kind='dir'），且属于授权敏感操作——"
+                "调用前必须先向用户确认目录绝对路径与读写模式（reference 只读 / active 可写），严禁未经用户明确同意自行扩大目录权限。"
             ),
             "inputSchema": {
                 "type": "object",
